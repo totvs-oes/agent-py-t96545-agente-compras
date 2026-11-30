@@ -9,7 +9,7 @@ Base consolidada a partir das atas de discovery (11/08, 14/08, 19/08, 21/08 e 03
 
 ## Status atual (30/11/2026)
 - **Agente 1:** pronto, construído pelo Kaio. Rodou em homologação em 17/11 (exemplo: solicitação 8550 / Mov. 000001411 → cotação 2026.000401)
-- **Agente 2: foco atual. É a entrega do Jamil.** Protótipo em Python rodando de ponta a ponta em homologação (ver "Protótipo do Agente 2" abaixo). Falta: IMAP (sem acesso), OCR, anexar a proposta, regra de urgência e portar para o LYNN
+- **Agente 2: foco atual. É a entrega do Jamil.** Protótipo em Python rodando de ponta a ponta em homologação (ver "Protótipo do Agente 2" abaixo). Falta: IMAP (sem acesso), regra de urgência e portar para o LYNN
 - **Agente 3:** na fila, sem previsão
 
 ## Identificação
@@ -119,11 +119,11 @@ O comprador valida a sugestão.
 - `identificador.py`: acha a cotação (`20xx.xxxxxx` no assunto > corpo > nome do arquivo > PDF, validada no RM) e o fornecedor entre os convidados (CNPJ > e-mail > telefone > nome). Sem evidência clara, não grava
 - `tradutor.py`: tradução de produto (acima)
 - `pagamento.py`: dias da condição → CODCPG do RM (`MovCPGData`; desempate pelos códigos usados: 099, 012, 003, 025)
-- `registrador.py`: monta o diff e grava via SOAP (preço por item, prazo, validade, contato, nº do orçamento, CODCPG, FRETECIFOUFOB, VALORFRETE, observação)
+- `registrador.py`: monta o diff e grava via SOAP (preço por item, prazo, validade, contato, nº do orçamento, CODCPG, FRETECIFOUFOB, VALORFRETE, observação) e anexa o PDF da proposta ao fornecedor (também quando há itens pendentes; não duplica se o mesmo arquivo já estiver anexado)
 - `notificador.py`: e-mail ao comprador (pendências, proposta não identificada, sem itens lidos, e-mail sem PDF, quadro). Sem `SMTP_HOST` salva `.eml` em `avisos/`; em homologação só envia para `NOTIFICAR_PARA`
 - `equalizador.py`: quadro comparativo por item (preço × quantidade pedida + frete rateado; FOB sem frete recebe frete estimado pela média das CIF), julgamento G (um fornecedor) ou P/I (por item), última compra, alertas. **Só sugere: não grava vencedor no RM**
 - Parâmetros no `.env` (aguardam decisão do time): `FAIXA_DESVIO` (0,20), `TAXA_MENSAL` (0 = sem ajuste financeiro), `PRAZO_PAGTO_PADRAO` (28), `MIN_PROPOSTAS` (3), `TRADUCAO_CONFIANCA_MINIMA` (0,75)
-- Teste em lote nos 18 processos de `C:\iben\agente2\PROCESSOS`: 279 itens extraídos, ~72% casados automaticamente (fora 2 pastas com pedido mal lido); 4 PDFs escaneados sem texto (falta OCR)
+- Teste em lote nos 18 processos de `C:\iben\agente2\PROCESSOS`: 279 itens extraídos, ~72% casados automaticamente (fora 2 pastas com pedido mal lido); os 4 PDFs escaneados agora passam pelo OCR da API de PDF (LLM com visão, só nas páginas sem texto; validado em 30/11)
 - O LLM varia entre execuções (trocou preço, prazo e frete em rodadas diferentes): por isso as travas em código; nunca confiar só no LLM para números
 
 ### ✅ Caminho que FUNCIONA para gravar orçamento: SOAP wsDataServer (validado em 24/11/2026)
@@ -151,6 +151,8 @@ Testado na cotação 2026.000401, fornecedor 0018740: preço 9,80 e prazo 7 grav
 - `AG2_TRAD_PRODUTO`: de-para da TPRDCFOCOLAB por fornecedor. `RealizaConsulta/AG2_TRAD_PRODUTO/0/T?parameters=CODCOLIGADA=42;CODCFO=0012410` (parâmetros sem aspas)
 - `AG2_ULT_COMPRA`: últimos 5 pedidos aprovados (1.1.15) do produto em todas as coligadas. Parâmetro `IDPRD`
 - O Ag.ia_SUPRI consegue criar consultas pelo SmartClient. Consulta nova com "Visível a todas Coligadas" só salva pelo botão **OK** (o Salvar não reage); duplo clique na lista executa em vez de editar
+
+**Anexos da cotação (validado em 30/11/2026):** DataServer `CmpAnexosCotacaoData`, tabela `TCCOTACAOANEXO` (CODCOLIGADA, CODCOTACAO, CODCOLCFO, CODCFO, NSEQANEXO, NOMEARQUIVO, TAMANHOARQUIVO em MB com vírgula, ARQUIVO em base64). Chave `CODCOLIGADA;CODCOTACAO;CODCOLCFO;CODCFO;NSEQANEXO` (ex.: `42;2026.000402;0;0018740;1`), que é o que o SaveRecord devolve. O ReadView não traz o ARQUIVO; o ReadRecord traz. Na tela: Cotação → Anexos → Anexos da Cotação (a lista abre vazia até rodar um filtro). Ninguém tinha anexado nada em homologação antes. Métodos `anexos_cotacao` e `anexar_proposta` no `rm_client.py`
 
 **Outros DataServers úteis (ReadView):** `MovCPGData` (condições de pagamento, TCPG), `MovVenData` (comprador, TVEN), `FinCFODataBR` (fornecedor, FCFO), `EstPrdDataBR` (produto)
 
@@ -284,11 +286,13 @@ Só tem especificação funcional (v1.1). **Não há especificação técnica**,
 - **Etapa 1 – Agente 1:** rodar de ponta a ponta em homologação e testar os critérios de aceitação
 - **Etapa 2 – Agente 2 (foco atual):**
   - Fase 1: ler a cotação 401 pela API (fornecedor 0018740); levar as decisões pendentes ao time (faixa de desvio, origem da urgência, como sinalizar o vencedor, quem responde a proposta incompleta); corrigir a especificação técnica
-  - Fase 2: protótipo em Python fora do LYNN, em ciclo fechado com o fornecedor de teste: IMAP → identificar a cotação → extrair do PDF/e-mail com LLM → traduzir produto → gravar via SOAP SaveRecord (CmpCotacaoData) → anexar a proposta (caminho do anexo via SOAP ainda a descobrir)
+  - Fase 2: protótipo em Python fora do LYNN, em ciclo fechado com o fornecedor de teste: IMAP → identificar a cotação → extrair do PDF/e-mail com LLM → traduzir produto → gravar via SOAP SaveRecord (CmpCotacaoData) → anexar a proposta (CmpAnexosCotacaoData)
     - ✅ 24/11: gravação do orçamento no RM validada (`cotacao_test/rm_cotacao.py`)
     - ✅ 26–27/11: extração, identificação de cotação/fornecedor, tradução com travas, frete e condição de pagamento, avisos ao comprador, de-para pela TPRDCFOCOLAB
     - ✅ 27/11: orquestrador `agente2.py` testado com `--salvar` na cotação 402
-    - Falta: IMAP (sem acesso), OCR de PDF escaneado, anexar a proposta, gravar o de-para após confirmação, ler proposta no corpo do e-mail/planilha
+    - ✅ 30/11: OCR de PDF escaneado na API de PDF (pypdfium2 + LLM com visão)
+    - ✅ 30/11: PDF da proposta anexado na cotação (CmpAnexosCotacaoData), testado na 402 com os 3 fornecedores
+    - Falta: IMAP (sem acesso), gravar o de-para após confirmação, ler proposta no corpo do e-mail/planilha
   - Fase 3: equalização por item, histórico de compras, regra de urgência, sugestão e notificação
     - ✅ 27/11: quadro comparativo, sugestão (sem gravar vencedor), última compra (AG2_ULT_COMPRA)
     - Falta: regra de urgência (origem indefinida), ajuste financeiro (taxa indefinida), quadro em HTML

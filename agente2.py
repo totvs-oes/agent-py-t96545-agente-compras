@@ -86,7 +86,7 @@ def processar_email(caminho: Path, *, salvar: bool, notificar: bool) -> dict:
                 "arquivo": pdf.name, "codcotacao": r.get("codcotacao"), "codfornecedor": r.get("codfornecedor"),
                 "fornecedor": r.get("fornecedor_nome"), "aprovados": len(r.get("aprovados") or []),
                 "pendentes": len(r.get("pendentes") or []), "erro": r.get("erro"), "gravado": bool(r.get("chave_rm")),
-                "aviso": r.get("aviso"),
+                "aviso": r.get("aviso"), "anexo": r.get("anexo"),
             })
     saida["situacao"] = ("com pendência" if any(p["erro"] or p["pendentes"] for p in saida["propostas"])
                          else "registrado")
@@ -171,6 +171,14 @@ def rodar(caixa: Path, *, salvar: bool, notificar: bool, coligada: int = 42) -> 
     return {"emails": resultados, "quadros": quadros}
 
 
+def _texto_anexo(anexo: dict | None) -> str:
+    if not anexo:
+        return ""
+    if anexo.get("erro"):
+        return " — ANEXO FALHOU"
+    return " — PDF anexado" if anexo.get("gravado") else " — PDF já anexado"
+
+
 def _resumo(execucao: dict) -> str:
     linhas = ["", "=" * 80, "RESUMO DA EXECUÇÃO", "=" * 80]
     for e in execucao["emails"]:
@@ -181,7 +189,7 @@ def _resumo(execucao: dict) -> str:
             else:
                 linhas.append(f"    {p['arquivo']}: cotação {p['codcotacao']} / {p['codfornecedor']} {p['fornecedor']} — "
                               f"{p['aprovados']} item(ns) ok, {p['pendentes']} pendente(s)"
-                              f"{' — gravado' if p['gravado'] else ''}")
+                              f"{' — gravado' if p['gravado'] else ''}{_texto_anexo(p.get('anexo'))}")
     for q in execucao["quadros"]:
         linhas += ["", f"Cotação {q['codcotacao']} fechada ({q['motivo']}):", q["texto"]]
     if not execucao["quadros"]:

@@ -1,5 +1,7 @@
 import os
 import re
+import base64
+from pathlib import Path
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 from xml.sax.saxutils import escape
@@ -220,6 +222,58 @@ class RmClient:
             raise RuntimeError(f"RM recusou a gravação:\n{(resposta or '').split('=====')[0].strip()}")
 
         return resposta
+
+
+    # ------------------------------------------------------------------
+    # Anexos da cotação (CmpAnexosCotacaoData / TCCOTACAOANEXO)
+    # Um ou mais arquivos por fornecedor; aparece no RM em Cotação → Anexos → Anexos da Cotação.
+    # Chave: CODCOLIGADA;CODCOTACAO;CODCOLCFO;CODCFO;NSEQANEXO. O ReadView não traz o ARQUIVO.
+    # ------------------------------------------------------------------
+
+    def anexos_cotacao(self, codcotacao: str, codcfo: str) -> list[dict]:
+        """Anexos já gravados para o fornecedor na cotação (sem o conteúdo)."""
+        filtro = (f"TCCOTACAOANEXO.CODCOLIGADA={self.coligada} AND TCCOTACAOANEXO.CODCOTACAO='{codcotacao}' "
+                  f"AND TCCOTACAOANEXO.CODCFO='{codcfo}'")
+        xml = self._soap("ReadView", "CmpAnexosCotacaoData", filtro=filtro)
+        if not xml:
+            return []
+        return [{"nseq": int(t.findtext("NSEQANEXO") or 0), "nome": t.findtext("NOMEARQUIVO") or "",
+                 "tamanho_mb": float(t.findtext("TAMANHOARQUIVO") or 0)}
+                for t in ET.fromstring(xml).findall("TCCOTACAOANEXO")]
+
+    def anexar_proposta(self, codcotacao: str, codcfo: str, caminho, codcolcfo: int = 0) -> dict:
+        """Anexa o arquivo da proposta ao fornecedor na cotação.
+
+        Idempotente: se já existe anexo do fornecedor com o mesmo nome e tamanho, não grava de novo.
+        Retorna {"nseq", "nome", "gravado": bool}.
+        """
+
+        caminho = Path(caminho)
+        dados = caminho.read_bytes()
+        tamanho_mb = round(len(dados) / 1048576, 4)
+        existentes = self.anexos_cotacao(codcotacao, codcfo)
+
+        for a in existentes:
+            if a["nome"] == caminho.name and abs(a["tamanho_mb"] - tamanho_mb) < 0.0001:
+                return {"nseq": a["nseq"], "nome": a["nome"], "gravado": False}
+
+        nseq = max((a["nseq"] for a in existentes), default=0) + 1
+        xml = (
+            "<CmpAnexoCotacao><TCCOTACAOANEXO>"
+            f"<CODCOLIGADA>{self.coligada}</CODCOLIGADA><CODCOTACAO>{escape(codcotacao)}</CODCOTACAO>"
+            f"<CODCOLCFO>{codcolcfo}</CODCOLCFO><CODCFO>{escape(codcfo)}</CODCFO><NSEQANEXO>{nseq}</NSEQANEXO>"
+            f"<NOMEARQUIVO>{escape(caminho.name)}</NOMEARQUIVO>"
+            f"<TAMANHOARQUIVO>{f'{tamanho_mb:.4f}'.replace('.', ',')}</TAMANHOARQUIVO>"
+            f"<ARQUIVO>{base64.b64encode(dados).decode()}</ARQUIVO>"
+            "</TCCOTACAOANEXO></CmpAnexoCotacao>"
+        )
+        resposta = self._soap("SaveRecord", "CmpAnexosCotacaoData", xml=xml) or ""
+        esperado = f"{self.coligada};{codcotacao};{codcolcfo};{codcfo};{nseq}"
+
+        if resposta.split("\n")[0].strip() != esperado:
+            raise RuntimeError(f"RM recusou o anexo:\n{resposta.split('=====')[0].strip()}")
+
+        return {"nseq": nseq, "nome": caminho.name, "gravado": True}
 
 
     def consulta_sql(self, codigo: str, parametros: dict | None = None, coligada: int = 0, sistema: str = "T") -> list[dict]:

@@ -207,6 +207,16 @@ def registrar(
 
     def _finalizar(resultado: dict) -> dict:
         resultado = {**contexto, **resultado}
+        # Anexa o PDF ao fornecedor sempre que cotação e fornecedor foram identificados, mesmo com
+        # itens pendentes (o comprador precisa do documento para completar à mão)
+        if salvar and contexto.get("codcotacao") and contexto.get("codfornecedor"):
+            try:
+                resultado["anexo"] = rm.anexar_proposta(contexto["codcotacao"], contexto["codfornecedor"], caminho,
+                                                        codcolcfo=contexto.get("codcolcfo", 0))
+                log.info("Anexo da proposta: %s", resultado["anexo"])
+            except Exception as e:  # o orçamento já foi gravado; falha no anexo não desfaz o registro
+                log.error("Falha ao anexar a proposta no RM: %s", e)
+                resultado["anexo"] = {"erro": str(e)}
         if notificar:
             msg = montar_aviso(resultado, caminho, assunto_email=assunto, remetente_email=remetente)
             if msg:
@@ -248,6 +258,8 @@ def registrar(
     contexto["codfornecedor"] = codfornecedor
     contexto["fornecedor_nome"] = next((f["nome"] for f in rm.fornecedores_cotacao(doc)
                                         if f["codcfo"] == codfornecedor), None)
+    contexto["codcolcfo"] = int(next((o.findtext("CODCOLCFO") for o in doc.findall("TCORCAMENTO")
+                                      if o.findtext("CODCFO") == codfornecedor), None) or 0)
 
     itens_rm = rm.itens_cotacao(doc)
 
@@ -395,6 +407,8 @@ if __name__ == "__main__":
     print(f"Mudanças  : {len(resultado['mudancas'])}")
     if resultado["chave_rm"]:
         print(f"Chave RM  : {resultado['chave_rm']}")
+    if resultado.get("anexo"):
+        print(f"Anexo     : {resultado['anexo']}")
     if resultado["pendentes"]:
         print("\nItens sem tradução aprovada (encaminhar ao comprador):")
         for item in resultado["pendentes"]:
