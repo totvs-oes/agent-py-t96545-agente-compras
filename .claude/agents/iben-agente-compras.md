@@ -114,7 +114,7 @@ Subagentes:
 O comprador valida a sugestão.
 
 ### Protótipo do Agente 2 (Python, repositório `agent-py-t96545-agente-compras`, atualizado em 30/11/2026)
-- `agente2.py`: orquestrador. Lê a caixa (pasta de `.eml`, mesmo formato do IMAP), registra cada PDF, avisa pendências e, quando a cotação fecha (prazo de resposta vencido ou 3 propostas), equaliza e envia o quadro. `--salvar` grava no RM e move os e-mails para `processados/`; sem ele é simulação
+- `agente2.py`: orquestrador. Lê a caixa (pasta de `.eml`, mesmo formato do IMAP), registra cada PDF (sem PDF, lê a proposta escrita no corpo do e-mail: corta a citação do pedido original, só chama o LLM se houver algo parecido com preço e grava o texto como .txt anexado na cotação), avisa pendências e, quando a cotação fecha (prazo de resposta vencido ou 3 propostas), equaliza e envia o quadro. `--salvar` grava no RM e move os e-mails para `processados/`; sem ele é simulação
 - `extrator.py`: chama a API de PDF (`svc-py-shared-pdf-extractor`, `localhost:8000`), texto + LLM com JSON Schema: itens, preço por unidade de venda, total da linha, frete (tipo, total, por item), condição de pagamento em dias, validade/prazo (dias ou data), dados do fornecedor, observações (preço alternativo, cobranças extras, itens por conta do cliente; vão para a TXTOBSERVACAO) e o trecho literal que justifica o frete (`frete_evidencia`): sem evidência de transporte, o frete não é gravado. Com colunas FOB e CIF, o tipo de frete é o da coluna do preço
 - `identificador.py`: acha a cotação (`20xx.xxxxxx` no assunto > corpo > nome do arquivo > PDF, validada no RM) e o fornecedor entre os convidados (CNPJ > e-mail > telefone > nome). Sem evidência clara, não grava
 - `tradutor.py`: tradução de produto (acima)
@@ -292,7 +292,8 @@ Só tem especificação funcional (v1.1). **Não há especificação técnica**,
     - ✅ 27/11: orquestrador `agente2.py` testado com `--salvar` na cotação 402
     - ✅ 30/11: OCR de PDF escaneado na API de PDF (pypdfium2 + LLM com visão)
     - ✅ 30/11: PDF da proposta anexado na cotação (CmpAnexosCotacaoData), testado na 402 com os 3 fornecedores
-    - Falta: IMAP (sem acesso), gravar o de-para após confirmação, ler proposta no corpo do e-mail/planilha
+    - ✅ 30/11: proposta escrita no corpo do e-mail (sem PDF), testada em simulação na 402. Planilha Excel fora por enquanto (as propostas devem vir só por e-mail)
+    - Falta: IMAP (sem acesso), gravar o de-para após confirmação
   - Fase 3: equalização por item, histórico de compras, regra de urgência, sugestão e notificação
     - ✅ 27/11: quadro comparativo, sugestão (sem gravar vencedor), última compra (AG2_ULT_COMPRA)
     - Falta: regra de urgência (origem indefinida), ajuste financeiro (taxa indefinida), quadro em HTML

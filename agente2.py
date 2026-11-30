@@ -15,11 +15,12 @@ from datetime import datetime
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
-from email.utils import parseaddr
+from email.utils import parseaddr, parsedate_to_datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
 
+from extrator import extrair_proposta_texto
 from equalizador import MIN_PROPOSTAS, equalizar, texto_quadro
 from notificador import _REMETENTE, _destinatario, aviso_quadro, enviar
 from registrador import registrar
@@ -52,14 +53,53 @@ def _pdfs(msg: EmailMessage, destino: Path) -> list[Path]:
     return arquivos
 
 
+# Início do e-mail citado numa resposta ("De: ... Enviado:", "Em ... escreveu:", "-----Original Message-----").
+# A citação traz o pedido de orçamento original, com os itens e quantidades sem preço: não pode ir para a extração.
+_CITACAO_RE = re.compile(
+    r"^\s*(?:-{2,}\s*(?:original message|mensagem original)\s*-{2,}"
+    r"|(?:de|from):\s.*\n(?:.*\n){0,4}?\s*(?:enviad[oa]|sent|data|date|para|to):"
+    r"|(?:em|on)\s.{5,120}\s(?:escreveu|wrote):)",
+    re.IGNORECASE | re.MULTILINE)
+_PRECO_RE = re.compile(r"R\$\s*\d|\d+,\d{2}\b")
+
+
+def _sem_citacao(corpo: str) -> str:
+    """Só o que o fornecedor escreveu: corta o e-mail citado e as linhas com '>'."""
+    m = _CITACAO_RE.search(corpo)
+    texto = corpo[:m.start()] if m else corpo
+    return "\n".join(l for l in texto.splitlines() if not l.lstrip().startswith(">")).strip()
+
+
+def _proposta_no_corpo(msg: EmailMessage, corpo: str, destino: Path) -> tuple[Path, dict] | None:
+    """Proposta escrita no corpo do e-mail. Devolve (arquivo .txt, proposta extraída) ou None.
+
+    O .txt (cabeçalho + texto do fornecedor) faz o papel do PDF: entra na identificação e é o que
+    fica anexado na cotação do RM.
+    """
+    texto = _sem_citacao(corpo)
+    if not _PRECO_RE.search(texto):
+        return None  # sem nada parecido com preço: não vale a chamada ao LLM
+    proposta = extrair_proposta_texto(texto)
+    if not any(i.get("preco_unitario") for i in proposta.get("itens") or []):
+        return None
+    try:
+        quando = parsedate_to_datetime(str(msg.get("Date"))).strftime("%Y-%m-%d %H%M")
+    except (TypeError, ValueError):
+        quando = hashlib.sha1(texto.encode()).hexdigest()[:8]
+    arq = destino / f"Proposta no corpo do e-mail - {quando}.txt"
+    arq.write_text(f"De: {msg.get('From', '')}\nData: {msg.get('Date', '')}\nAssunto: {msg.get('Subject', '')}\n\n"
+                   f"{texto}\n", encoding="utf-8")
+    return arq, proposta
+
+
 def _aviso_sem_pdf(assunto: str, remetente: str) -> EmailMessage:
     msg = EmailMessage()
-    msg["Subject"] = f"[Agente de Compras] E-mail sem proposta em PDF: {assunto or '(sem assunto)'}"
+    msg["Subject"] = f"[Agente de Compras] E-mail sem proposta: {assunto or '(sem assunto)'}"
     msg["From"] = _REMETENTE
     msg["To"] = _destinatario({})
     msg.set_content(
-        "Olá,\n\nChegou na caixa de compras um e-mail sem proposta em PDF anexada. O agente ainda não lê "
-        "proposta escrita no corpo do e-mail ou em planilha, então nada foi lançado no RM.\n\n"
+        "Olá,\n\nChegou na caixa de compras um e-mail sem proposta em PDF anexada, e o agente também não "
+        "encontrou itens com preço no texto do e-mail, então nada foi lançado no RM.\n\n"
         f"Assunto: {assunto or '(sem assunto)'}\nDe: {remetente or '(desconhecido)'}\n\n"
         "O que fazer: abra o e-mail na caixa compras@ e lance os valores na cotação.\n\n"
         "— Agente de Compras IBEN (mensagem automática)")
@@ -75,13 +115,19 @@ def processar_email(caminho: Path, *, salvar: bool, notificar: bool) -> dict:
 
     with tempfile.TemporaryDirectory() as tmp:
         pdfs = _pdfs(msg, Path(tmp))
+        arquivos = [(pdf, None) for pdf in pdfs]
         if not pdfs:
-            saida["situacao"] = "sem PDF"
-            if notificar:
-                saida["aviso"] = enviar(_aviso_sem_pdf(assunto, remetente))
-            return saida
-        for pdf in pdfs:
-            r = registrar(pdf, salvar=salvar, notificar=notificar, assunto=assunto, corpo=corpo, remetente=remetente)
+            no_corpo = _proposta_no_corpo(msg, corpo, Path(tmp))
+            if not no_corpo:
+                saida["situacao"] = "sem proposta"
+                if notificar:
+                    saida["aviso"] = enviar(_aviso_sem_pdf(assunto, remetente))
+                return saida
+            log.info("Proposta lida no corpo do e-mail %s", caminho.name)
+            arquivos = [no_corpo]
+        for pdf, proposta in arquivos:
+            r = registrar(pdf, salvar=salvar, notificar=notificar, assunto=assunto, corpo=corpo, remetente=remetente,
+                          proposta=proposta)
             saida["propostas"].append({
                 "arquivo": pdf.name, "codcotacao": r.get("codcotacao"), "codfornecedor": r.get("codfornecedor"),
                 "fornecedor": r.get("fornecedor_nome"), "aprovados": len(r.get("aprovados") or []),

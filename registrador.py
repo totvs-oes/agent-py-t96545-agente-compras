@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from dotenv import load_dotenv
 
-from extrator import extrair_proposta, transcrever_pdf
+from extrator import extrair, ler_texto
 from identificador import identificar_cotacao, identificar_fornecedor
 from notificador import enviar, montar_aviso
 from pagamento import codcpg_para, dias_do_texto
@@ -178,6 +178,7 @@ def registrar(
     corpo: str = "",
     remetente: str = "",
     notificar: bool = False,
+    proposta: dict | None = None,
 ) -> dict:
     """
     Fluxo completo: PDF → extração → identificação → tradução → gravação no RM.
@@ -192,6 +193,10 @@ def registrar(
         token            : token LLM (fallback: .env)
         assunto/corpo/remetente : dados do e-mail que trouxe a proposta, quando houver
         notificar        : avisa o comprador (notificador.py) se houver pendência ou falha de identificação
+        proposta         : proposta já extraída (evita chamar o LLM de novo)
+
+    caminho_pdf pode ser um .txt com a proposta escrita no corpo do e-mail: a extração vai direto ao LLM
+    e o .txt é anexado na cotação no lugar do PDF.
 
     Retorno: dict com "aprovados", "pendentes", "mudancas", "chave_rm", "identificacao",
     "fornecedor_nome", "comprador", "aviso" (se notificou) e, se não deu para identificar
@@ -201,9 +206,10 @@ def registrar(
 
     log.info("Iniciando registro | cotacao=%s fornecedor=%s pdf=%s", codcotacao, codfornecedor, caminho.name)
 
-    # Extraio proposta do PDF
-    log.info("Extraindo proposta do PDF...")
-    proposta = extrair_proposta(caminho, token=token)
+    # Extraio proposta do PDF (ou do texto do corpo do e-mail)
+    if proposta is None:
+        log.info("Extraindo proposta de %s...", "texto" if caminho.suffix.lower() == ".txt" else "PDF")
+        proposta = extrair(caminho, token=token)
 
     log.info(
         "Proposta extraída: %d item(ns) | prazo=%s | validade=%s | cpg=%s",
@@ -216,7 +222,7 @@ def registrar(
     rm = RmClient(coligada=coligada)
     identificacao = {"cotacao": "informada" if codcotacao else None,
                      "fornecedor": "informado" if codfornecedor else None}
-    texto_pdf = transcrever_pdf(caminho) if not (codcotacao and codfornecedor) else ""
+    texto_pdf = ler_texto(caminho) if not (codcotacao and codfornecedor) else ""
     contexto: dict = {"identificacao": identificacao}
 
     def _finalizar(resultado: dict) -> dict:

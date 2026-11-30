@@ -102,6 +102,51 @@ _SCHEMA = json.dumps({
 })
 
 
+def extrair_proposta_texto(texto: str, token: str | None = None) -> dict:
+    """Mesma extração do PDF, para proposta escrita no corpo do e-mail (ou outro texto).
+
+    Chama o LLM direto pelo proxy, com as mesmas mensagens que a API de PDF monta, para os
+    dois caminhos darem o mesmo tipo de resultado.
+    """
+    from openai import OpenAI
+
+    base_url = os.environ.get("LLM_BASE_API_URL")
+    if not base_url:
+        raise RuntimeError("LLM_BASE_API_URL não configurado no .env")
+    client = OpenAI(base_url=base_url, api_key=token or _TOKEN or "no-key")
+    resp = client.chat.completions.create(
+        model=os.environ.get("LLM_MODEL", "gpt-4o"),
+        temperature=0,
+        response_format={"type": "json_object"},
+        messages=[
+            {"role": "system", "content": (
+                "Você é um assistente que extrai informações de documentos. "
+                "Responda SEMPRE com JSON válido seguindo EXATAMENTE este JSON Schema e nada mais — "
+                f"sem markdown, sem ```json, apenas o objeto JSON puro.\n\nJSON Schema:\n{_SCHEMA}")},
+            {"role": "user", "content": f"TEXTO DO DOCUMENTO:\n\n{texto}\n\n---\n\n{_PROMPT}"},
+        ],
+    )
+    resultado = json.loads(resp.choices[0].message.content or "{}")
+    resultado.setdefault("itens", [])
+    return resultado
+
+
+def ler_texto(caminho: str | Path) -> str:
+    """Texto bruto da proposta: PDF pela API de transcrição, .txt direto do arquivo."""
+    caminho = Path(caminho)
+    if caminho.suffix.lower() == ".txt":
+        return caminho.read_text(encoding="utf-8")
+    return transcrever_pdf(caminho)
+
+
+def extrair(caminho: str | Path, token: str | None = None) -> dict:
+    """Proposta de um arquivo: PDF pela API de extração, .txt (corpo do e-mail) direto pelo LLM."""
+    caminho = Path(caminho)
+    if caminho.suffix.lower() == ".txt":
+        return extrair_proposta_texto(caminho.read_text(encoding="utf-8"), token=token)
+    return extrair_proposta(caminho, token=token)
+
+
 def transcrever_pdf(caminho_pdf: str | Path) -> str:
     """Texto bruto do PDF (sem LLM). Usado para achar números com regex: cotação, CNPJ, telefone."""
     caminho = Path(caminho_pdf)
