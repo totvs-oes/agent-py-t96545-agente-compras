@@ -21,6 +21,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from extrator import extrair_proposta_texto
+from caixa_imap import CaixaImap, uid_do_arquivo
 from equalizador import MIN_PROPOSTAS, equalizar, texto_quadro
 from notificador import _REMETENTE, _destinatario, aviso_quadro, enviar
 from registrador import registrar
@@ -156,8 +157,12 @@ def _situacao_cotacao(rm: RmClient, codcotacao: str) -> dict:
             "fechada": prazo_vencido or len(cotados) >= MIN_PROPOSTAS, "assinatura": assinatura}
 
 
-def rodar(caixa: Path, *, salvar: bool, notificar: bool, coligada: int = 42) -> dict:
+def rodar(caixa: Path, *, salvar: bool, notificar: bool, coligada: int = 42, imap: CaixaImap | None = None) -> dict:
+    """Processa os .eml da pasta. Com imap, antes baixa os e-mails novos do servidor para a pasta e,
+    com salvar, marca no servidor cada e-mail concluído (sem salvar, o servidor não é tocado)."""
     caixa.mkdir(parents=True, exist_ok=True)
+    if imap:
+        imap.baixar_novos(caixa)
     arq_estado = caixa / "estado.json"
     estado = json.loads(arq_estado.read_text(encoding="utf-8")) if arq_estado.exists() else {}
     estado.setdefault("cotacoes", {})
@@ -177,6 +182,11 @@ def rodar(caixa: Path, *, salvar: bool, notificar: bool, coligada: int = 42) -> 
         if salvar:
             (caixa / destino).mkdir(exist_ok=True)
             shutil.move(str(caminho), caixa / destino / caminho.name)
+            if imap and uid_do_arquivo(caminho):
+                try:
+                    imap.concluir(uid_do_arquivo(caminho), ok=destino == "processados")
+                except Exception as e:  # o RM já foi gravado; só o servidor de e-mail ficou sem a marca
+                    log.error("Falha ao marcar o e-mail %s no IMAP: %s", caminho.name, e)
         for p in res["propostas"]:
             if p["codcotacao"]:
                 estado["cotacoes"].setdefault(p["codcotacao"], {})
@@ -249,5 +259,11 @@ if __name__ == "__main__":
     p.add_argument("--salvar", action="store_true", help="grava no RM e move os e-mails processados")
     p.add_argument("--notificar", action="store_true", help="envia avisos e quadros ao comprador")
     p.add_argument("--coligada", type=int, default=42)
+    p.add_argument("--imap", action="store_true", help="baixa os e-mails novos da caixa IMAP (.env) para a pasta antes")
     a = p.parse_args()
-    print(_resumo(rodar(Path(a.caixa), salvar=a.salvar, notificar=a.notificar, coligada=a.coligada)))
+    if a.imap:
+        with CaixaImap(Path(a.caixa)) as caixa_imap:
+            execucao = rodar(Path(a.caixa), salvar=a.salvar, notificar=a.notificar, coligada=a.coligada, imap=caixa_imap)
+    else:
+        execucao = rodar(Path(a.caixa), salvar=a.salvar, notificar=a.notificar, coligada=a.coligada)
+    print(_resumo(execucao))
