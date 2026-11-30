@@ -14,6 +14,7 @@ _PROMPT = (
     "Você é um assistente de compras. Extraia do orçamento do fornecedor os dados abaixo. "
     "Use null quando a informação não estiver presente. "
     "Para itens com múltiplas linhas de produto, liste todos. "
+    "Números no documento estão em formato brasileiro: ponto separa milhar e vírgula separa decimal (ex.: '4.088,12' = 4088.12; '10,440' milheiros = 10.44). "
     "Preços sempre em reais, sem símbolo. preco_unitario é o preço do material na unidade de venda do fornecedor, "
     "copiado exatamente como aparece no documento: NUNCA converta unidade nem divida/multiplique o valor "
     "(se o documento diz R$ 2.694,81 por milheiro, preco_unitario = 2694.81 e unidade = milheiro). "
@@ -28,6 +29,15 @@ _PROMPT = (
     "null se não informado. Se houver prazos diferentes para material e frete, use o do material. "
     "frete_tipo: CIF se o fornecedor entrega/paga o frete (incluso ou cobrado à parte), FOB se o cliente retira ou "
     "paga o frete à transportadora, SEM_FRETE se não há frete; null se o documento não diz. "
+    "Se a tabela de preços tem colunas separadas de valor FOB e valor CIF, o frete_tipo é o da coluna em que está o "
+    "preço cotado (ex.: preço só na coluna 'VL FOB' -> FOB). Cláusulas gerais ou condicionais das condições de venda "
+    "(ex.: 'Para fornecimento CIF, a descarga...', 'para preços CIF forneceremos cargas fechadas') não definem o tipo. "
+    "Frete é só o transporte do material até a obra: responsabilidade por máquinas, equipamentos ou ferramentas "
+    "(ex.: 'por conta da construtora') NÃO é frete. Em proposta só de serviço/mão de obra, sem transporte de "
+    "material citado, frete_tipo = null. "
+    "frete_evidencia: copie literalmente o trecho do documento em que você se baseou para frete_tipo/frete_valor_total "
+    "(ex.: 'Frete: CIF', 'Valor do frete R$ 350,00', 'retirada na fábrica'); null se o documento não fala de frete "
+    "— e nesse caso frete_tipo e frete_valor_total também são null. "
     "frete_valor_total: valor total em reais do frete cobrado à parte do preço do material (somando todas as "
     "linhas e cargas); null se o frete estiver embutido no preço ou não for informado. "
     "Se o frete vier por unidade em cada linha (ex.: coluna 'R$ Frete' por milheiro), preencha frete_unitario do item, "
@@ -36,7 +46,14 @@ _PROMPT = (
     "não use prazo de pagamento (ex.: '30 DD', '15 DD' do frete), validade nem prazo de faturamento. "
     "Prazo de entrega e validade: se o documento informar em dias, preencha os campos *_dias; "
     "se informar uma data, preencha os campos *_data no formato AAAA-MM-DD e deixe *_dias null. "
-    "Nunca calcule dias a partir de datas."
+    "Nunca calcule dias a partir de datas. "
+    "observacoes: no máximo 5 frases curtas (até 150 caracteres cada), só com o que muda o custo ou a decisão de "
+    "compra e não cabe nos outros campos, sempre com os valores: preço alternativo (ex.: 'Opção "
+    "marca X: R$ 12,50/UN', 'Sem instalação: R$ 30,00/m'), outra opção de marca/modelo, desconto, pedido ou carga mínima, "
+    "cobrança extra (paletes, frete de retorno), impostos não inclusos, itens excluídos ou por conta do cliente. "
+    "Não copie cláusulas padrão (certificação, garantia, aspectos estéticos, forma de descarga) nem repita "
+    "pagamento, prazo, validade ou frete já informados. Nas alternativas, o preço principal (a primeira/padrão "
+    "oferta) fica em preco_unitario e a alternativa vai só em observacoes. Lista vazia se não houver."
 )
 
 _SCHEMA = json.dumps({
@@ -61,6 +78,8 @@ _SCHEMA = json.dumps({
         "frete": {"type": ["string", "null"]},
         "frete_tipo": {"type": ["string", "null"], "enum": ["CIF", "FOB", "SEM_FRETE", None]},
         "frete_valor_total": {"type": ["number", "null"]},
+        "frete_evidencia": {"type": ["string", "null"]},
+        "observacoes": {"type": "array", "items": {"type": "string"}},
         "condicao_pagamento_dias": {"type": ["array", "null"], "items": {"type": "integer"}},
         "itens": {
             "type": "array",

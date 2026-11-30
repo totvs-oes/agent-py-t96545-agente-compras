@@ -115,7 +115,7 @@ O comprador valida a sugestão.
 
 ### Protótipo do Agente 2 (Python, repositório `agent-py-t96545-agente-compras`, atualizado em 30/11/2026)
 - `agente2.py`: orquestrador. Lê a caixa (pasta de `.eml`, mesmo formato do IMAP), registra cada PDF, avisa pendências e, quando a cotação fecha (prazo de resposta vencido ou 3 propostas), equaliza e envia o quadro. `--salvar` grava no RM e move os e-mails para `processados/`; sem ele é simulação
-- `extrator.py`: chama a API de PDF (`svc-py-shared-pdf-extractor`, `localhost:8000`), texto + LLM com JSON Schema: itens, preço por unidade de venda, total da linha, frete (tipo, total, por item), condição de pagamento em dias, validade/prazo (dias ou data), dados do fornecedor
+- `extrator.py`: chama a API de PDF (`svc-py-shared-pdf-extractor`, `localhost:8000`), texto + LLM com JSON Schema: itens, preço por unidade de venda, total da linha, frete (tipo, total, por item), condição de pagamento em dias, validade/prazo (dias ou data), dados do fornecedor, observações (preço alternativo, cobranças extras, itens por conta do cliente; vão para a TXTOBSERVACAO) e o trecho literal que justifica o frete (`frete_evidencia`): sem evidência de transporte, o frete não é gravado. Com colunas FOB e CIF, o tipo de frete é o da coluna do preço
 - `identificador.py`: acha a cotação (`20xx.xxxxxx` no assunto > corpo > nome do arquivo > PDF, validada no RM) e o fornecedor entre os convidados (CNPJ > e-mail > telefone > nome). Sem evidência clara, não grava
 - `tradutor.py`: tradução de produto (acima)
 - `pagamento.py`: dias da condição → CODCPG do RM (`MovCPGData`; desempate pelos códigos usados: 099, 012, 003, 025)

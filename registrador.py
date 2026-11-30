@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
@@ -20,6 +21,8 @@ logging.basicConfig(
     datefmt="%Y-%m-%dT%H:%M:%S",
 )
 log = logging.getLogger(__name__)
+
+OBS_MAX = 2000  # TXTOBSERVACAO é memo;
 
 def _aplicar_precos_por_item(
     doc: ET.Element,
@@ -112,9 +115,18 @@ def _frete_por_itens(itens: list[dict]) -> float | None:
     return round(total, 2) if itens and total > 0 else None
 
 
+_FRETE_EVIDENCIA_RE = re.compile(r"frete|\bcif\b|\bfob\b|entreg|retira|transport|carreto|posto|viage|carga|caminh",
+                                 re.IGNORECASE)
+
+
 def _frete(proposta: dict) -> tuple[int | None, float | None]:
     tipo = proposta.get("frete_tipo")
     valor = proposta.get("frete_valor_total")
+    evidencia = proposta.get("frete_evidencia") or ""
+    tem_frete_por_item = any(it.get("frete_unitario") for it in proposta.get("itens") or [])
+    if (tipo or valor) and not tem_frete_por_item and not _FRETE_EVIDENCIA_RE.search(evidencia):
+        log.warning("Frete %s/%s sem evidência de transporte no documento (%r); não gravado", tipo, valor, evidencia)
+        return None, None
     try:
         valor = float(valor) if valor is not None else None
     except (TypeError, ValueError):
@@ -147,9 +159,11 @@ def _resumo_observacao(proposta: dict) -> str | None:
     partes = []
     if proposta.get("condicao_pagamento"):
         partes.append(f"Pgto: {proposta['condicao_pagamento']}")
-    if proposta.get("frete"):
-        partes.append(f"Frete: {proposta['frete']}")
-    return " | ".join(partes) if partes else None
+    if proposta.get("frete") and proposta.get("frete_evidencia"):
+        partes.append(f"Frete: {proposta['frete'][:150]}")
+    partes += [o.strip() for o in proposta.get("observacoes") or [] if o and o.strip()]
+    texto = " | ".join(partes)
+    return texto[:OBS_MAX] if texto else None
 
 
 def registrar(
