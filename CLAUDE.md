@@ -5,11 +5,11 @@ description: "Contexto do projeto TOTVS IBEN (agentes de IA de compras no RM via
 
 # Projeto IBEN – Implantação de Agentes de IA | Agente de Compras
 
-Base consolidada a partir das atas de discovery (11/08, 14/08, 19/08, 21/08 e 03/09/2026), das especificações funcionais (v1.0 de 24/09 e v1.1 de 16/10), das especificações técnicas dos Agentes 1 e 2, do plano de pendências e da planilha de carteiras. Situação registrada em 23/11/2026, quando o Jamil entrou no projeto, e atualizada em 24/11/2026.
+Base consolidada a partir das atas de discovery (11/08, 14/08, 19/08, 21/08 e 03/09/2026), das especificações funcionais (v1.0 de 24/09 e v1.1 de 16/10), das especificações técnicas dos Agentes 1 e 2, do plano de pendências e da planilha de carteiras. Situação registrada em 23/11/2026, quando o Jamil entrou no projeto, e atualizada em 30/11/2026.
 
-## Status atual (24/11/2026)
+## Status atual (30/11/2026)
 - **Agente 1:** pronto, construído pelo Kaio. Rodou em homologação em 17/11 (exemplo: solicitação 8550 / Mov. 000001411 → cotação 2026.000401)
-- **Agente 2: foco atual. É a entrega do Jamil**
+- **Agente 2: foco atual. É a entrega do Jamil.** Protótipo em Python rodando de ponta a ponta em homologação (ver "Protótipo do Agente 2" abaixo). Falta: IMAP (sem acesso), OCR, anexar a proposta, regra de urgência e portar para o LYNN
 - **Agente 3:** na fila, sem previsão
 
 ## Identificação
@@ -79,15 +79,20 @@ Especificação técnica genérica, com lacunas. Modelo: Gemini 3.1 Flash Lite e
 - A extração deve ser por LLM, com modelo que leia PDF/imagem, sem depender de layout fixo
 - A tradução de produto (fornecedor → código RM) passa a ser obrigatória e central
 
-**Estratégia de tradução de produto (proposta):**
+**Estratégia de tradução de produto (implementada no `tradutor.py`):**
 1. O casamento é feito só contra os itens DAQUELA cotação (poucos itens), não contra o catálogo inteiro
 2. Ordem de tentativa:
-   - o fornecedor repetiu o código RM ou a descrição exata → casamento direto
-   - o código do fornecedor já existe na tabela de tradução (`TPRDCFOCOLAB`, campo CODPRODFORN) → direto
-   - LLM/fuzzy comparando descrição + unidade + quantidade com os itens da cotação, com nota de confiança
-3. Confiança baixa ou ambiguidade → não grava e encaminha ao comprador (exceção "produto sem correspondência" da funcional)
-4. Depois de confirmar o casamento, grava `ProviderProductCode` no item, para a próxima vez ser direta
-5. Cuidar da unidade de medida (caixa × unidade). Há rotas de conversão: `budgetNegotiation/unitValue/...` e `totalValue/...`
+   - o código do fornecedor existe no de-para do RM (`TPRDCFOCOLAB`, coluna **`CODPRDFORNECEDOR`** — não `CODPRODFORN`) e o produto está na cotação → direto
+   - descrição quase igual e com os mesmos números → direto
+   - LLM comparando descrição + especificação + unidade + quantidade, com nota de confiança e lista de divergências
+3. Confiança baixa, especificação divergente (cor, espessura, kA, estrutural × vedação), dois itens no mesmo item da cotação, unidade sem conversão, quantidade ou preço incoerentes → não grava e avisa o comprador
+4. Unidade: o LLM devolve o fator (milheiro → UN = 1000) e o código confere quantidade × fator e preço × quantidade contra o total da linha
+5. A NF-e às vezes liga o código do fornecedor a produto genérico ("FATURAMENTO DIRETO..."), por isso o de-para só vale quando o produto está na cotação
+6. Ainda não implementado: gravar o código do fornecedor depois que o comprador confirmar
+
+**De-para no RM (verificado em 27/11):**
+- `TPRDCFO.CODNOFORN` (Produto → Anexos → Clientes/Fornecedores, "Cód. no Cliente/Fornecedor"): 96 mil vínculos, **vazio em 100%**. A IBEN não usa
+- `TPRDCFOCOLAB` (CODCOLIGADA, IDPRD, CODCFO, CODPRDFORNECEDOR): 60 registros em homologação, criados desde 14/09/2026, vários pelo **Ag.ia_FIS** na importação de XML de NF-e. Cresce sozinha com as notas
 
 Subagentes:
 1. **Leitor/Extrator**
@@ -108,6 +113,19 @@ Subagentes:
 
 O comprador valida a sugestão.
 
+### Protótipo do Agente 2 (Python, repositório `agent-py-t96545-agente-compras`, atualizado em 30/11/2026)
+- `agente2.py`: orquestrador. Lê a caixa (pasta de `.eml`, mesmo formato do IMAP), registra cada PDF, avisa pendências e, quando a cotação fecha (prazo de resposta vencido ou 3 propostas), equaliza e envia o quadro. `--salvar` grava no RM e move os e-mails para `processados/`; sem ele é simulação
+- `extrator.py`: chama a API de PDF (`svc-py-shared-pdf-extractor`, `localhost:8000`), texto + LLM com JSON Schema: itens, preço por unidade de venda, total da linha, frete (tipo, total, por item), condição de pagamento em dias, validade/prazo (dias ou data), dados do fornecedor
+- `identificador.py`: acha a cotação (`20xx.xxxxxx` no assunto > corpo > nome do arquivo > PDF, validada no RM) e o fornecedor entre os convidados (CNPJ > e-mail > telefone > nome). Sem evidência clara, não grava
+- `tradutor.py`: tradução de produto (acima)
+- `pagamento.py`: dias da condição → CODCPG do RM (`MovCPGData`; desempate pelos códigos usados: 099, 012, 003, 025)
+- `registrador.py`: monta o diff e grava via SOAP (preço por item, prazo, validade, contato, nº do orçamento, CODCPG, FRETECIFOUFOB, VALORFRETE, observação)
+- `notificador.py`: e-mail ao comprador (pendências, proposta não identificada, sem itens lidos, e-mail sem PDF, quadro). Sem `SMTP_HOST` salva `.eml` em `avisos/`; em homologação só envia para `NOTIFICAR_PARA`
+- `equalizador.py`: quadro comparativo por item (preço × quantidade pedida + frete rateado; FOB sem frete recebe frete estimado pela média das CIF), julgamento G (um fornecedor) ou P/I (por item), última compra, alertas. **Só sugere: não grava vencedor no RM**
+- Parâmetros no `.env` (aguardam decisão do time): `FAIXA_DESVIO` (0,20), `TAXA_MENSAL` (0 = sem ajuste financeiro), `PRAZO_PAGTO_PADRAO` (28), `MIN_PROPOSTAS` (3), `TRADUCAO_CONFIANCA_MINIMA` (0,75)
+- Teste em lote nos 18 processos de `C:\iben\agente2\PROCESSOS`: 279 itens extraídos, ~72% casados automaticamente (fora 2 pastas com pedido mal lido); 4 PDFs escaneados sem texto (falta OCR)
+- O LLM varia entre execuções (trocou preço, prazo e frete em rodadas diferentes): por isso as travas em código; nunca confiar só no LLM para números
+
 ### ✅ Caminho que FUNCIONA para gravar orçamento: SOAP wsDataServer (validado em 24/11/2026)
 Testado na cotação 2026.000401, fornecedor 0018740: preço 9,80 e prazo 7 gravados, DESVIO calculado pelo RM = 0,6411. Script de referência: `rm_cotacao.py` (em `C:\temp\vscode\iben-leitor-pdf`).
 - Endpoint: `{url}/wsDataServer/IwsDataServer`, autenticação Basic com o Ag.ia_SUPRI. SOAPAction `http://www.totvs.com/IwsDataServer/<ReadRecord|SaveRecord|GetSchema|ReadView>`
@@ -121,12 +139,22 @@ Testado na cotação 2026.000401, fornecedor 0018740: preço 9,80 e prazo 7 grav
 - Boa prática: sempre simular e listar a diferença (campo: antes → depois) antes do SaveRecord, porque o registro inteiro é reenviado
 
 **Tabelas do CmpCotacaoData (do GetSchema):**
-- `TCCOTACAO` (cabeçalho): DATCOTACAO, DATLIMRESPTA, CODCOMPRADOR, STSCOTACAO, CODCPG, TXTOBSERVACAO, DESCRICAO, TIPOJULGAMENTO
+- `TCCOTACAO` (cabeçalho): DATCOTACAO, DATLIMRESPTA, DATENTREGA, CODCOMPRADOR (nome em `MovVenData`/TVEN; e-mail vazio em homologação), STSCOTACAO (6 = encerrada), CODCPG, TXTOBSERVACAO, DESCRICAO, TIPOJULGAMENTO (**G = global em 544 de 565 cotações**; P em 17; I em 4 — as do Agente 1 saem com P), VALCUSTOFINANC e VALCUSTOFRETE (nunca usados)
 - `TCCOTACAOITMMOV` (itens vindos da 1.1.02): IDMOV, NSEQITMMOV, NUMEROMOV, IDPRD, CODIGOPRD, NOMEFANTASIA, QUANTIDADE, PRECOUNITARIO (referência/orçado), CODUND
-- `TCORCAMENTO` (1 por fornecedor; chave cotação+coligada+CODCFO+CODCOLCFO): VALPRAZOENTREGA, DATAENTREGAORC, VALPRAZOVALIDADE, DATAVALIDADEORC, CODCPG, FRETECIFOUFOB (9 = sem frete), VALORFRETE, VALFRETE (%), DESPESA, DSCCONTATO, TELCONTATO, EMAIL, CODMOVIMENTOCFO (nº do orçamento do fornecedor), TXTOBSERVACAO (resumo), STATUSRESPOSTA, DECLINADO, MOTIVODECLINIO
-- `TCITMORCAMENTO` (fornecedor × item; chave inclui IDMOV, NSEQITMMOV, CODCOLMOV): **VALCOTACAO (preço unitário cotado)**, VALNEGOCIADO, QUANTIDADEORC, CODUNDORC, PRAZOENTREGA, DATAENTREGA, OBSERVACAO, STSITEM (2 = pendente, 0 = cotado), **CFOVENCEDOR (1 = vencedor do item, alternativa ao selectWinner)**, CFOITEMVENCEDORCOT, DESVIO (= PRECOUNITARIO − VALCOTACAO, calculado pelo RM), PERCECONOMIA, VALEQUALIZADOCOT
+- `TCORCAMENTO` (1 por fornecedor; chave cotação+coligada+CODCFO+CODCOLCFO): VALPRAZOENTREGA, DATAENTREGAORC, VALPRAZOVALIDADE, DATAVALIDADEORC, CODCPG, FRETECIFOUFOB (**1 = CIF, 2 = FOB, 9 = Sem Frete**, conferido na tela em 27/11; NÃO segue a NF-e, que usa 0 = CIF e 1 = FOB), VALORFRETE (R$; a IBEN preenche até em FOB), VALFRETE (%), NOMEFANTASIA, CGCCFO, EMAIL, TELEFONE (cadastro do fornecedor), DESPESA, DSCCONTATO, TELCONTATO, EMAIL, CODMOVIMENTOCFO (nº do orçamento do fornecedor), TXTOBSERVACAO (resumo), STATUSRESPOSTA, DECLINADO, MOTIVODECLINIO
+- `TCITMORCAMENTO` (fornecedor × item; chave inclui IDMOV, NSEQITMMOV, CODCOLMOV): **VALCOTACAO (preço unitário cotado)**, VALNEGOCIADO, QUANTIDADEORC, CODUNDORC, PRAZOENTREGA, DATAENTREGA, OBSERVACAO, STSITEM (2 = pendente, 0 = cotado), CFOVENCEDOR (**não é o vencedor durante a cotação**: o RM marca 1 em todo fornecedor que cotou; no encerramento só o escolhido fica com 1), CFOITEMVENCEDORCOT (o RM marca 1 no mais barato do item), DESVIO (= PRECOUNITARIO − VALCOTACAO, calculado pelo RM), PERCECONOMIA, VALEQUALIZADOCOT. Para sinalizar o vencedor, descobrir antes o processo do RM; não gravar CFOVENCEDOR direto
 - `TCITMORCAMENTOAGRUPADO`: espelho de TCITMORCAMENTO por produto. Atualizar os dois juntos
 - -1 em prazo = não informado
+- Ainda sem explicação: `DATAVALIDADEORC` é enviado no SaveRecord mas volta vazio (VALPRAZOVALIDADE grava)
+
+**Consultas SQL do Agente 2 (Gestão → Consultas SQL, visíveis a todas as coligadas, sistema T):**
+- `AG2_TRAD_PRODUTO`: de-para da TPRDCFOCOLAB por fornecedor. `RealizaConsulta/AG2_TRAD_PRODUTO/0/T?parameters=CODCOLIGADA=42;CODCFO=0012410` (parâmetros sem aspas)
+- `AG2_ULT_COMPRA`: últimos 5 pedidos aprovados (1.1.15) do produto em todas as coligadas. Parâmetro `IDPRD`
+- O Ag.ia_SUPRI consegue criar consultas pelo SmartClient. Consulta nova com "Visível a todas Coligadas" só salva pelo botão **OK** (o Salvar não reage); duplo clique na lista executa em vez de editar
+
+**Outros DataServers úteis (ReadView):** `MovCPGData` (condições de pagamento, TCPG), `MovVenData` (comprador, TVEN), `FinCFODataBR` (fornecedor, FCFO), `EstPrdDataBR` (produto)
+
+**Fluxo de compra (TMOV):** 1.1.02 Solicitação → 1.1.10 OCC (Ordem de Compra Cotada, 1ª aprovação) → **1.1.15 PCA (Pedido de Compra Aprovado)** → 1.2.11 NFE (entrada de NF de materiais). Serviços: 1.2.29/1.2.35; contratos: 1.1.16
 
 **API REST do Portal do Fornecedor (`budgetNegotiation`) — NÃO funciona com o Ag.ia_SUPRI:** todas as rotas, inclusive `checkPermission`, dão 401. Documentação abaixo só como referência.
 
@@ -182,10 +210,17 @@ Só tem especificação funcional (v1.1). **Não há especificação técnica**,
   - O que funciona: `GET /api/mov/v1/Movements?companyId=42&movementId=8550&PageSize=1`
   - Campos: `salesman1Code` / `CODVEN1` = comprador; `purchaseStatus` / `STSCOMPRAS` = status de compras (C = em cotação); `classificationTable3Code` / `CODTB3FAT` = grupo do produto; `unitPrice` = preço orçado; `taskCode` / `CODTRF` = tarefa da EAP
 - **Homologação tem e-mails mascarados:** os fornecedores reais da cotação 401 (ESTEVES 0002158, BLUKIT 0002594, TIGRE 0012410) estão com e-mail `iben.sistemas@iben.eng.br`. Só o fornecedor de teste 0018740 tem o e-mail do Kaio
-- Estado da cotação 2026.000401 após os testes de 24/11:
+- Estado da cotação 2026.000401 (sifão):
   - ESTEVES com 500,00, gravado em 19/11 (provável teste do Kaio; parece total digitado como unitário)
   - 0018740 com 9,80, prazo 7, validade 15
   - BLUKIT e TIGRE pendentes
+  - As quantidades orçadas estavam 470.000 (bug do ponto decimal); corrigidas para 47 em 27/11
+- **Cotação de teste 2026.000402 (blocos cerâmicos), criada em 26/11 para o Agente 2:**
+  - Solicitação Mov. 000001414 (IDMOV 8588): 01.018.001.0438 (10.439,99 UN) e 01.018.001.0439 (720 UN), projeto 400.150
+  - Espelha o processo real 349.008.1.00047 (PDFs em `C:\iben\agente2\PROCESSOS\349.008.1.00047 - Bloco Ceramico (Mov 0469)`)
+  - Fornecedores: 0000153 Palma de Ouro, 0014170 Ermida, 0018740 (no lugar da Barro Belo, que não é cadastrada)
+  - Propostas gravadas pelo agente; sugestão do equalizador: Ermida (09x19x39) + Palma (09x19x19) = R$ 32.303,77
+  - Nunca rodar o Comunicador de Fornecedores nela
 
 ## Regras de negócio principais
 - **Comprador:** vem só do Grupo de Produtos do RM (sem planilha externa). Férias e trocas se resolvem atualizando o cadastro do grupo
@@ -223,6 +258,9 @@ Só tem especificação funcional (v1.1). **Não há especificação técnica**,
 5. Não está definido de onde vem a "urgência alta/baixa" usada na equalização
 6. A faixa de preço que permite decisão automática não foi definida (G-9 / G-2)
 7. A funcional fala em operação "online/contínua", mas as premissas e a técnica usam agendamento (CRON)
+8. A técnica do Agente 2 cita `TPRDCFOCOLAB.CODPRODFORN`: a coluna real é `CODPRDFORNECEDOR`. O campo da tela de produto (`TPRDCFO.CODNOFORN`) existe, mas está vazio
+9. "CFOVENCEDOR = 1 sinaliza o vencedor" não vale durante a cotação (todos os que cotaram ficam com 1)
+10. O Agente 1 cria cotações com julgamento P (por item), mas 97% das cotações da IBEN usam G (global)
 
 ## Pendências do cliente (bloqueadoras)
 - Limpeza do cadastro de fornecedores (grupos e e-mails comerciais): em standby
@@ -248,8 +286,12 @@ Só tem especificação funcional (v1.1). **Não há especificação técnica**,
   - Fase 1: ler a cotação 401 pela API (fornecedor 0018740); levar as decisões pendentes ao time (faixa de desvio, origem da urgência, como sinalizar o vencedor, quem responde a proposta incompleta); corrigir a especificação técnica
   - Fase 2: protótipo em Python fora do LYNN, em ciclo fechado com o fornecedor de teste: IMAP → identificar a cotação → extrair do PDF/e-mail com LLM → traduzir produto → gravar via SOAP SaveRecord (CmpCotacaoData) → anexar a proposta (caminho do anexo via SOAP ainda a descobrir)
     - ✅ 24/11: gravação do orçamento no RM validada (`rm_cotacao.py`)
-    - Próximo: extrator de PDF usando as propostas reais em `C:\iben\agente2\PROCESSOS`
+    - ✅ 26–27/11: extração, identificação de cotação/fornecedor, tradução com travas, frete e condição de pagamento, avisos ao comprador, de-para pela TPRDCFOCOLAB
+    - ✅ 27/11: orquestrador `agente2.py` testado com `--salvar` na cotação 402
+    - Falta: IMAP (sem acesso), OCR de PDF escaneado, anexar a proposta, gravar o de-para após confirmação, ler proposta no corpo do e-mail/planilha
   - Fase 3: equalização por item, histórico de compras, regra de urgência, sugestão e notificação
+    - ✅ 27/11: quadro comparativo, sugestão (sem gravar vencedor), última compra (AG2_ULT_COMPRA)
+    - Falta: regra de urgência (origem indefinida), ajuste financeiro (taxa indefinida), quadro em HTML
   - Fase 4: portar para o LYNN no padrão do Agente 1 e homologar com a Fernanda e a Marina
 - **Etapa 3 – Agente 3:** fazer a reunião de validação, escrever a técnica e construir
 - **Etapa 4:** homologação com a IBEN, aceite (Wélliton), entrada em produção e acompanhamento pós-implantação
@@ -260,7 +302,7 @@ Só tem especificação funcional (v1.1). **Não há especificação técnica**,
 - **EAP:** Estrutura Analítica de Projeto (tarefas da obra)
 - **TCOP:** módulo Obras e Projetos
 - **Mov. 1.1.02 / 102:** requisição de compra
-- **Mov. 110:** ordem de compra
+- **Mov. 110:** ordem de compra (na base: 1.1.10 OCC, Ordem de Compra Cotada; 1.1.15 PCA, Pedido de Compra Aprovado)
 - **Mapa de cotação / quadro comparativo:** comparação das propostas dentro do RM
 - **Tradução de produto:** de-para entre o código do fornecedor e o código interno
 - **TBC:** TOTVS Business Connector (web services do RM)
