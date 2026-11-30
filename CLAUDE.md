@@ -127,7 +127,7 @@ O comprador valida a sugestão.
 - O LLM varia entre execuções (trocou preço, prazo e frete em rodadas diferentes): por isso as travas em código; nunca confiar só no LLM para números
 
 ### ✅ Caminho que FUNCIONA para gravar orçamento: SOAP wsDataServer (validado em 24/11/2026)
-Testado na cotação 2026.000401, fornecedor 0018740: preço 9,80 e prazo 7 gravados, DESVIO calculado pelo RM = 0,6411. Script de referência: `rm_cotacao.py` (em `C:\temp\vscode\iben-leitor-pdf`).
+Testado na cotação 2026.000401, fornecedor 0018740: preço 9,80 e prazo 7 gravados, DESVIO calculado pelo RM = 0,6411. Script de referência: `cotacao_test/rm_cotacao.py`; a versão usada pelo agente é o `rm_client.py`.
 - Endpoint: `{url}/wsDataServer/IwsDataServer`, autenticação Basic com o Ag.ia_SUPRI. SOAPAction `http://www.totvs.com/IwsDataServer/<ReadRecord|SaveRecord|GetSchema|ReadView>`
 - Contexto: `CODCOLIGADA=42;CODFILIAL=1;CODSISTEMA=T;CODUSUARIO=Ag.ia_SUPRI`
 - **DataServer da cotação: `CmpCotacaoData`**. Chave do ReadRecord: **`CODCOTACAO;CODCOLIGADA`**, nessa ordem (ex.: `2026.000401;42`). Na ordem inversa dá "Input string was not in a correct format"
@@ -285,7 +285,7 @@ Só tem especificação funcional (v1.1). **Não há especificação técnica**,
 - **Etapa 2 – Agente 2 (foco atual):**
   - Fase 1: ler a cotação 401 pela API (fornecedor 0018740); levar as decisões pendentes ao time (faixa de desvio, origem da urgência, como sinalizar o vencedor, quem responde a proposta incompleta); corrigir a especificação técnica
   - Fase 2: protótipo em Python fora do LYNN, em ciclo fechado com o fornecedor de teste: IMAP → identificar a cotação → extrair do PDF/e-mail com LLM → traduzir produto → gravar via SOAP SaveRecord (CmpCotacaoData) → anexar a proposta (caminho do anexo via SOAP ainda a descobrir)
-    - ✅ 24/11: gravação do orçamento no RM validada (`rm_cotacao.py`)
+    - ✅ 24/11: gravação do orçamento no RM validada (`cotacao_test/rm_cotacao.py`)
     - ✅ 26–27/11: extração, identificação de cotação/fornecedor, tradução com travas, frete e condição de pagamento, avisos ao comprador, de-para pela TPRDCFOCOLAB
     - ✅ 27/11: orquestrador `agente2.py` testado com `--salvar` na cotação 402
     - Falta: IMAP (sem acesso), OCR de PDF escaneado, anexar a proposta, gravar o de-para após confirmação, ler proposta no corpo do e-mail/planilha
