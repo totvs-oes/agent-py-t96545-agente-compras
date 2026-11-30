@@ -128,6 +128,7 @@ avisos/
 
 # Caixa local do agente2.py (e-mails de fornecedores, processados e estado.json)
 caixa/
+caixa_teste/
 
 # Environments
 .env
