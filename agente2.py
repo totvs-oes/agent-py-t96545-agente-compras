@@ -107,7 +107,9 @@ def _aviso_sem_pdf(assunto: str, remetente: str) -> EmailMessage:
     return msg
 
 
-def processar_email(caminho: Path, *, salvar: bool, notificar: bool) -> dict:
+def processar_email(caminho: Path, *, salvar: bool, notificar: bool, enviar_aviso=enviar) -> dict:
+    """Processa um e-mail. enviar_aviso recebe cada aviso ao comprador (EmailMessage): por padrão envia
+    por SMTP ou salva em arquivo; a API passa um coletor, porque quem envia é o LYNN."""
     msg = _ler_email(caminho)
     assunto = str(msg.get("Subject", ""))
     remetente = parseaddr(str(msg.get("From", "")))[1]
@@ -122,28 +124,31 @@ def processar_email(caminho: Path, *, salvar: bool, notificar: bool) -> dict:
             if not no_corpo:
                 saida["situacao"] = "sem proposta"
                 if notificar:
-                    saida["aviso"] = enviar(_aviso_sem_pdf(assunto, remetente))
+                    saida["aviso"] = enviar_aviso(_aviso_sem_pdf(assunto, remetente))
                 return saida
             log.info("Proposta lida no corpo do e-mail %s", caminho.name)
             arquivos = [no_corpo]
         for pdf, proposta in arquivos:
             r = registrar(pdf, salvar=salvar, notificar=notificar, assunto=assunto, corpo=corpo, remetente=remetente,
-                          proposta=proposta)
+                          proposta=proposta, enviar_aviso=enviar_aviso)
             saida["propostas"].append({
                 "arquivo": pdf.name, "codcotacao": r.get("codcotacao"), "coligada": r.get("coligada"),
                 "codfornecedor": r.get("codfornecedor"),
                 "fornecedor": r.get("fornecedor_nome"), "aprovados": len(r.get("aprovados") or []),
                 "pendentes": len(r.get("pendentes") or []), "erro": r.get("erro"), "gravado": bool(r.get("chave_rm")),
-                "aviso": r.get("aviso"), "anexo": r.get("anexo"),
+                "aviso": r.get("aviso"), "anexo": r.get("anexo"), "alteracoes": len(r.get("mudancas") or []),
             })
     saida["situacao"] = ("com pendência" if any(p["erro"] or p["pendentes"] for p in saida["propostas"])
                          else "registrado")
     return saida
 
 
-def _situacao_cotacao(rm: RmClient, codcotacao: str) -> dict:
+def situacao_cotacao(rm: RmClient, codcotacao: str) -> dict:
+    """Se a cotação já fechou para equalizar (prazo vencido ou MIN_PROPOSTAS) e a assinatura das propostas."""
     doc = rm.ler_cotacao(codcotacao)
     cab = doc.find("TCCOTACAO")
+    if cab is None:
+        raise LookupError(f"Cotação {codcotacao} não encontrada na coligada {rm.coligada}")
     limite = datetime.fromisoformat(cab.findtext("DATLIMRESPTA")) if cab.findtext("DATLIMRESPTA") else None
     cotados = {r.findtext("CODCFO") for r in doc.findall("TCITMORCAMENTO")
                if r.findtext("STSITEM") == "0" and float(r.findtext("VALCOTACAO") or 0) > 0}
@@ -202,7 +207,7 @@ def rodar(caixa: Path, *, salvar: bool, notificar: bool, imap: CaixaImap | None 
         coligada = int(col or 42)
         rm = rm_base.com_coligada(coligada)
         try:
-            sit = _situacao_cotacao(rm, cod)
+            sit = situacao_cotacao(rm, cod)
         except Exception as e:
             log.warning("Não foi possível ler a cotação %s: %s", cod, e)
             continue

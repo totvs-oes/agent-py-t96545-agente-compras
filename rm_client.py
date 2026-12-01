@@ -21,6 +21,10 @@ def _require_env(name: str) -> str:
     return value
 
 
+class RmRecusouGravacao(RuntimeError):
+    """O RM recebeu a gravação e recusou por regra de negócio (nada foi gravado)."""
+
+
 class RmClient:
     """Encapsula as chamadas SOAP ao TOTVS RM (wsDataServer / CmpCotacaoData)"""
 
@@ -239,7 +243,7 @@ class RmClient:
         codcotacao = doc.find("TCCOTACAO").findtext("CODCOTACAO", "")
 
         if codcotacao not in (resposta or "").split("\n")[0] or "   at " in (resposta or ""):
-            raise RuntimeError(f"RM recusou a gravação:\n{(resposta or '').split('=====')[0].strip()}")
+            raise RmRecusouGravacao(f"RM recusou a gravação:\n{(resposta or '').split('=====')[0].strip()}")
 
         return resposta
 
@@ -291,7 +295,7 @@ class RmClient:
         esperado = f"{self.coligada};{codcotacao};{codcolcfo};{codcfo};{nseq}"
 
         if resposta.split("\n")[0].strip() != esperado:
-            raise RuntimeError(f"RM recusou o anexo:\n{resposta.split('=====')[0].strip()}")
+            raise RmRecusouGravacao(f"RM recusou o anexo:\n{resposta.split('=====')[0].strip()}")
 
         return {"nseq": nseq, "nome": caminho.name, "gravado": True}
 

@@ -179,6 +179,7 @@ def registrar(
     remetente: str = "",
     notificar: bool = False,
     proposta: dict | None = None,
+    enviar_aviso=enviar,
 ) -> dict:
     """
     Fluxo completo: PDF → extração → identificação → tradução → gravação no RM.
@@ -195,6 +196,8 @@ def registrar(
         assunto/corpo/remetente : dados do e-mail que trouxe a proposta, quando houver
         notificar        : avisa o comprador (notificador.py) se houver pendência ou falha de identificação
         proposta         : proposta já extraída (evita chamar o LLM de novo)
+        enviar_aviso     : função que recebe o e-mail de aviso (EmailMessage) e devolve onde foi parar;
+                           a API troca por um coletor, porque quem envia é o LYNN
 
     caminho_pdf pode ser um .txt com a proposta escrita no corpo do e-mail: a extração vai direto ao LLM
     e o .txt é anexado na cotação no lugar do PDF.
@@ -241,7 +244,7 @@ def registrar(
         if notificar:
             msg = montar_aviso(resultado, caminho, assunto_email=assunto, remetente_email=remetente)
             if msg:
-                resultado["aviso"] = enviar(msg)
+                resultado["aviso"] = enviar_aviso(msg)
         return resultado
 
     def _sem_identificacao(motivo: str) -> dict:
