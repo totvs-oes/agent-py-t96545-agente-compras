@@ -210,6 +210,8 @@ def _sugerir(julgamento: str, itens: list[dict], fornecedores: dict) -> dict:
 def equalizar(codcotacao: str, coligada: int) -> dict:
     rm = RmClient(coligada)
     doc = rm.ler_cotacao(codcotacao)
+    if doc.find("TCCOTACAO") is None:
+        raise LookupError(f"Cotação {codcotacao} não encontrada na coligada {coligada}")
     historico = {}
     for idprd in {it.findtext("IDPRD") for it in doc.findall("TCCOTACAOITMMOV")}:
         try:
