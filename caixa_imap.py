@@ -45,16 +45,16 @@ class CaixaImap:
                  user: str | None = None, senha: str | None = None, token: str | None = None,
                  pasta: str | None = None, acao: str | None = None, desde_dias: int | None = None,
                  cliente=None):
-        self.host = host or os.environ.get("IMAP_HOST", "")
-        self.port = port or int(os.environ.get("IMAP_PORT", "993"))
-        self.user = user or os.environ.get("IMAP_USER", "")
-        self.senha = senha or os.environ.get("IMAP_PASS", "")
-        self.token = token or os.environ.get("IMAP_OAUTH_TOKEN", "")
-        self.pasta = pasta or os.environ.get("IMAP_PASTA", "INBOX")
-        self.acao = (acao or os.environ.get("IMAP_ACAO", "nada")).lower()
-        self.desde_dias = desde_dias if desde_dias is not None else int(os.environ.get("IMAP_DESDE_DIAS", "15"))
-        self.pasta_ok = os.environ.get("IMAP_PASTA_OK", "Agente/Processados")
-        self.pasta_erro = os.environ.get("IMAP_PASTA_ERRO", "Agente/Com erro")
+        self.host = host or (os.environ.get("IMAP_HOST") or "")
+        self.port = port or int(os.environ.get("IMAP_PORT") or 993)
+        self.user = user or (os.environ.get("IMAP_USER") or "")
+        self.senha = senha or (os.environ.get("IMAP_PASS") or "")
+        self.token = token or (os.environ.get("IMAP_OAUTH_TOKEN") or "")
+        self.pasta = pasta or (os.environ.get("IMAP_PASTA") or "INBOX")
+        self.acao = (acao or (os.environ.get("IMAP_ACAO") or "nada")).lower()
+        self.desde_dias = desde_dias if desde_dias is not None else int(os.environ.get("IMAP_DESDE_DIAS") or 15)
+        self.pasta_ok = (os.environ.get("IMAP_PASTA_OK") or "Agente/Processados")
+        self.pasta_erro = (os.environ.get("IMAP_PASTA_ERRO") or "Agente/Com erro")
         if self.acao not in _ACOES:
             raise ValueError(f"IMAP_ACAO inválida: {self.acao!r} (use {', '.join(sorted(_ACOES))})")
         if not cliente and not (self.host and self.user and (self.senha or self.token)):

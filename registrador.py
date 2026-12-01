@@ -7,7 +7,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from extrator import extrair, ler_texto
-from identificador import identificar_cotacao, identificar_fornecedor
+from identificador import localizar_cotacao
 from notificador import enviar, montar_aviso
 from pagamento import codcpg_para, dias_do_texto
 from rm_client import RmClient
@@ -170,7 +170,7 @@ def registrar(
     caminho_pdf: str | Path,
     codcotacao: str | None = None,
     codfornecedor: str | None = None,
-    coligada: int = 42,
+    coligada: int | None = None,
     tabela_traducao: dict[str, str] | None = None,
     salvar: bool = False,
     token: str | None = None,
@@ -187,7 +187,8 @@ def registrar(
         caminho_pdf      : caminho local do PDF da proposta
         codcotacao       : ex. "2026.000401"; se None, é identificada pelo assunto/corpo/arquivo/PDF
         codfornecedor    : ex. "0018740"; se None, é identificado entre os convidados da cotação
-        coligada         : padrão 42
+        coligada         : None = descobre (o número da cotação se repete entre coligadas);
+                           informada, limita a busca a ela
         tabela_traducao  : dict {cod_forn_upper: CODIGOPRD_rm}; se None, é carregada da TPRDCFOCOLAB
         salvar           : False = simula, True = grava de verdade
         token            : token LLM (fallback: .env)
@@ -219,7 +220,7 @@ def registrar(
         proposta.get("condicao_pagamento"),
     )
 
-    rm = RmClient(coligada=coligada)
+    rm = RmClient() if coligada is None else RmClient(coligada=coligada)
     identificacao = {"cotacao": "informada" if codcotacao else None,
                      "fornecedor": "informado" if codfornecedor else None}
     texto_pdf = ler_texto(caminho) if not (codcotacao and codfornecedor) else ""
@@ -247,33 +248,34 @@ def registrar(
         log.error("Não foi possível identificar %s. Nada será gravado; encaminhar ao comprador.", motivo)
         return _finalizar({"aprovados": [], "pendentes": [], "mudancas": [], "chave_rm": None, "erro": motivo})
 
-    if codcotacao:
-        log.info("Lendo cotação %s no RM...", codcotacao)
-        doc = rm.ler_cotacao(codcotacao)
-    else:
-        achado = identificar_cotacao(rm, assunto=assunto, corpo=corpo, nome_arquivo=caminho.name, texto_pdf=texto_pdf)
-        identificacao["cotacao"] = achado["motivo"]
-        if not achado["codcotacao"]:
-            return _sem_identificacao(f"a cotação ({achado['motivo']})")
-        codcotacao, doc = achado["codcotacao"], achado["doc"]
-        log.info("Cotação identificada: %s (%s)", codcotacao, achado["motivo"])
+    achado = localizar_cotacao(rm, codcotacao=codcotacao, codfornecedor=codfornecedor, assunto=assunto,
+                               corpo=corpo, nome_arquivo=caminho.name, texto_pdf=texto_pdf, proposta=proposta,
+                               remetente=remetente, coligada=coligada)
+    if achado["candidatas"]:
+        identificacao["candidatas"] = achado["candidatas"]
+    if not achado["codcotacao"]:
+        identificacao["cotacao"] = achado["erro"]
+        return _sem_identificacao(achado["erro"])
+    codcotacao, doc, rm = achado["codcotacao"], achado["doc"], achado["rm"]  # rm agora na coligada da cotação
+    identificacao["cotacao"] = achado["motivo"]
+    log.info("Cotação identificada: %s (%s)", codcotacao, achado["motivo"])
 
     contexto["codcotacao"] = codcotacao
+    contexto["coligada"] = achado["coligada"]
     try:
         contexto["comprador"] = rm.comprador(doc.find("TCCOTACAO").findtext("CODCOMPRADOR"))
     except Exception as e:
         log.warning("Não foi possível ler o comprador da cotação: %s", e)
 
     if not codfornecedor:
-        achado = identificar_fornecedor(rm.fornecedores_cotacao(doc), proposta=proposta, texto_pdf=texto_pdf,
-                                        remetente=remetente, corpo=corpo)
-        identificacao["fornecedor"] = achado["motivo"]
-        identificacao["ranking_fornecedores"] = achado["ranking"]
-        if not achado["codcfo"]:
-            return _sem_identificacao(f"o fornecedor ({achado['motivo']})")
-        codfornecedor = achado["codcfo"]
-        log.info("Fornecedor identificado: %s %s (%.2f: %s)", codfornecedor, achado["nome"], achado["score"],
-                 achado["motivo"])
+        forn = achado["fornecedor"]
+        identificacao["fornecedor"] = forn["motivo"]
+        identificacao["ranking_fornecedores"] = forn["ranking"]
+        if not forn["codcfo"]:
+            return _sem_identificacao(f"o fornecedor ({forn['motivo']})")
+        codfornecedor = forn["codcfo"]
+        log.info("Fornecedor identificado: %s %s (%.2f: %s)", codfornecedor, forn["nome"], forn["score"],
+                 forn["motivo"])
 
     contexto["codfornecedor"] = codfornecedor
     contexto["fornecedor_nome"] = next((f["nome"] for f in rm.fornecedores_cotacao(doc)
@@ -394,7 +396,7 @@ if __name__ == "__main__":
     p.add_argument("--assunto",     default="", help="assunto do e-mail da proposta")
     p.add_argument("--corpo",       default="", help="corpo do e-mail da proposta")
     p.add_argument("--remetente",   default="", help="e-mail do remetente")
-    p.add_argument("--coligada",    type=int, default=42)
+    p.add_argument("--coligada",    type=int, help="limita a busca a uma coligada (padrão: todas)")
     p.add_argument("--salvar",      action="store_true", help="grava de verdade")
     p.add_argument("--notificar",   action="store_true", help="avisa o comprador se houver pendência")
     a = p.parse_args()

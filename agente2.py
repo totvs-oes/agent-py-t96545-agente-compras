@@ -130,7 +130,8 @@ def processar_email(caminho: Path, *, salvar: bool, notificar: bool) -> dict:
             r = registrar(pdf, salvar=salvar, notificar=notificar, assunto=assunto, corpo=corpo, remetente=remetente,
                           proposta=proposta)
             saida["propostas"].append({
-                "arquivo": pdf.name, "codcotacao": r.get("codcotacao"), "codfornecedor": r.get("codfornecedor"),
+                "arquivo": pdf.name, "codcotacao": r.get("codcotacao"), "coligada": r.get("coligada"),
+                "codfornecedor": r.get("codfornecedor"),
                 "fornecedor": r.get("fornecedor_nome"), "aprovados": len(r.get("aprovados") or []),
                 "pendentes": len(r.get("pendentes") or []), "erro": r.get("erro"), "gravado": bool(r.get("chave_rm")),
                 "aviso": r.get("aviso"), "anexo": r.get("anexo"),
@@ -157,7 +158,7 @@ def _situacao_cotacao(rm: RmClient, codcotacao: str) -> dict:
             "fechada": prazo_vencido or len(cotados) >= MIN_PROPOSTAS, "assinatura": assinatura}
 
 
-def rodar(caixa: Path, *, salvar: bool, notificar: bool, coligada: int = 42, imap: CaixaImap | None = None) -> dict:
+def rodar(caixa: Path, *, salvar: bool, notificar: bool, imap: CaixaImap | None = None) -> dict:
     """Processa os .eml da pasta. Com imap, antes baixa os e-mails novos do servidor para a pasta e,
     com salvar, marca no servidor cada e-mail concluído (sem salvar, o servidor não é tocado)."""
     caixa.mkdir(parents=True, exist_ok=True)
@@ -189,13 +190,17 @@ def rodar(caixa: Path, *, salvar: bool, notificar: bool, coligada: int = 42, ima
                     log.error("Falha ao marcar o e-mail %s no IMAP: %s", caminho.name, e)
         for p in res["propostas"]:
             if p["codcotacao"]:
-                estado["cotacoes"].setdefault(p["codcotacao"], {})
+                # O número da cotação se repete entre coligadas: a chave do estado leva as duas coisas
+                estado["cotacoes"].setdefault(f"{p['codcotacao']};{p['coligada']}", {})
 
-    rm = RmClient(coligada)
+    rm_base = RmClient()
     quadros = []
-    for cod, info in estado["cotacoes"].items():
+    for chave, info in estado["cotacoes"].items():
         if info.get("encerrada"):
             continue
+        cod, _, col = chave.partition(";")
+        coligada = int(col or 42)
+        rm = rm_base.com_coligada(coligada)
         try:
             sit = _situacao_cotacao(rm, cod)
         except Exception as e:
@@ -217,7 +222,7 @@ def rodar(caixa: Path, *, salvar: bool, notificar: bool, coligada: int = 42, ima
         quadro = equalizar(cod, coligada)
         texto = texto_quadro(quadro)
         envio = enviar(aviso_quadro(quadro, texto)) if notificar else None
-        quadros.append({"codcotacao": cod, "motivo": motivo, "texto": texto, "aviso": envio})
+        quadros.append({"codcotacao": cod, "coligada": coligada, "motivo": motivo, "texto": texto, "aviso": envio})
         if salvar:
             info["assinatura_quadro"] = sit["assinatura"]
             info["quadro_enviado_em"] = datetime.now().isoformat(timespec="seconds")
@@ -243,11 +248,11 @@ def _resumo(execucao: dict) -> str:
             if p["erro"]:
                 linhas.append(f"    {p['arquivo']}: NÃO REGISTRADO — {p['erro']}")
             else:
-                linhas.append(f"    {p['arquivo']}: cotação {p['codcotacao']} / {p['codfornecedor']} {p['fornecedor']} — "
+                linhas.append(f"    {p['arquivo']}: cotação {p['codcotacao']} (coligada {p['coligada']}) / {p['codfornecedor']} {p['fornecedor']} — "
                               f"{p['aprovados']} item(ns) ok, {p['pendentes']} pendente(s)"
                               f"{' — gravado' if p['gravado'] else ''}{_texto_anexo(p.get('anexo'))}")
     for q in execucao["quadros"]:
-        linhas += ["", f"Cotação {q['codcotacao']} fechada ({q['motivo']}):", q["texto"]]
+        linhas += ["", f"Cotação {q['codcotacao']} (coligada {q['coligada']}) fechada ({q['motivo']}):", q["texto"]]
     if not execucao["quadros"]:
         linhas += ["", "Nenhuma cotação fechou nesta execução."]
     return "\n".join(linhas)
@@ -258,12 +263,11 @@ if __name__ == "__main__":
     p.add_argument("--caixa", default="caixa", help="pasta com os e-mails (.eml) de proposta")
     p.add_argument("--salvar", action="store_true", help="grava no RM e move os e-mails processados")
     p.add_argument("--notificar", action="store_true", help="envia avisos e quadros ao comprador")
-    p.add_argument("--coligada", type=int, default=42)
     p.add_argument("--imap", action="store_true", help="baixa os e-mails novos da caixa IMAP (.env) para a pasta antes")
     a = p.parse_args()
     if a.imap:
         with CaixaImap(Path(a.caixa)) as caixa_imap:
-            execucao = rodar(Path(a.caixa), salvar=a.salvar, notificar=a.notificar, coligada=a.coligada, imap=caixa_imap)
+            execucao = rodar(Path(a.caixa), salvar=a.salvar, notificar=a.notificar, imap=caixa_imap)
     else:
-        execucao = rodar(Path(a.caixa), salvar=a.salvar, notificar=a.notificar, coligada=a.coligada)
+        execucao = rodar(Path(a.caixa), salvar=a.salvar, notificar=a.notificar)
     print(_resumo(execucao))

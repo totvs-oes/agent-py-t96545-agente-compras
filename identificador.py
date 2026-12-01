@@ -1,4 +1,5 @@
 """Descobre a cotação do RM e o fornecedor a que uma proposta se refere."""
+import os
 import re
 import unicodedata
 from difflib import SequenceMatcher
@@ -36,38 +37,96 @@ def _dominio(email: str) -> str:
     return email.rsplit("@", 1)[-1].lower() if email and "@" in email else ""
 
 
-def identificar_cotacao(rm: RmClient, *, assunto: str = "", corpo: str = "", nome_arquivo: str = "",
-                        texto_pdf: str = "") -> dict:
-    """
-    Procura números no padrão 2026.000402 (assunto > corpo > nome do arquivo > PDF) e
-    mantém só os que existem no RM. Retorno: {"codcotacao", "doc", "motivo"} (codcotacao None se falhar).
-    """
-    candidatos = []
+def coligadas_permitidas() -> set[int]:
+    """AGENTE_COLIGADAS=42 (homologação) limita onde o agente pode ler e gravar. Vazio = todas."""
+    return {int(c) for c in os.environ.get("AGENTE_COLIGADAS", "").replace(";", ",").split(",") if c.strip()}
+
+
+def _numeros_citados(*, assunto: str, corpo: str, nome_arquivo: str, texto_pdf: str) -> list[tuple[str, str]]:
+    numeros: list[tuple[str, str]] = []
     for fonte, texto in (("assunto", assunto), ("corpo", corpo), ("arquivo", nome_arquivo), ("pdf", texto_pdf)):
         for numero in _COTACAO_RE.findall(texto or ""):
-            if numero not in [c for c, _ in candidatos]:
-                candidatos.append((numero, fonte))
+            if numero not in [n for n, _ in numeros]:
+                numeros.append((numero, fonte))
+    return numeros
 
-    if not candidatos:
-        return {"codcotacao": None, "doc": None, "motivo": "número da cotação não encontrado"}
 
-    validos = []
-    for numero, fonte in candidatos:
-        try:
-            doc = rm.ler_cotacao(numero)
-        except Exception:
-            continue
-        if doc.find("TCCOTACAO") is not None:
-            validos.append((numero, fonte, doc))
+def localizar_cotacao(rm: RmClient, *, codcotacao: str | None = None, codfornecedor: str | None = None,
+                      assunto: str = "", corpo: str = "", nome_arquivo: str = "", texto_pdf: str = "",
+                      proposta: dict | None = None, remetente: str = "", coligada: int | None = None) -> dict:
+    """Acha a cotação (número + coligada) e o fornecedor da proposta.
 
-    if not validos:
-        return {"codcotacao": None, "doc": None,
-                "motivo": f"nenhum número encontrado existe no RM: {[c for c, _ in candidatos]}"}
-    if len(validos) > 1:
-        return {"codcotacao": None, "doc": None,
-                "motivo": f"mais de uma cotação citada: {[n for n, _, _ in validos]}"}
-    numero, fonte, doc = validos[0]
-    return {"codcotacao": numero, "doc": doc, "motivo": f"encontrada no {fonte}"}
+    O número da cotação recomeça em cada coligada, então ele sozinho não basta: o número é procurado
+    em todas as coligadas (ou só nas de AGENTE_COLIGADAS), as encerradas são descartadas e o desempate
+    é pelo fornecedor, que precisa estar entre os convidados. Sobrando mais de uma, nada é escolhido.
+
+    Retorno: {"codcotacao", "coligada", "doc", "rm" (cliente na coligada certa), "fornecedor" (resultado
+    de identificar_fornecedor, ou None quando informado), "motivo", "candidatas"}. Sem cotação definida,
+    "codcotacao" vem None e "erro" diz o que faltou.
+    """
+    numeros = ([(codcotacao, "informada")] if codcotacao else
+               _numeros_citados(assunto=assunto, corpo=corpo, nome_arquivo=nome_arquivo, texto_pdf=texto_pdf))
+    vazio = {"codcotacao": None, "coligada": None, "doc": None, "rm": rm, "fornecedor": None, "candidatas": []}
+    if not numeros:
+        return {**vazio, "erro": "a cotação (número da cotação não encontrado)"}
+
+    permitidas = coligadas_permitidas()
+
+    if coligada is not None:  # coligada informada: só ela (e ainda respeitando AGENTE_COLIGADAS)
+        permitidas = {coligada} & permitidas if permitidas else {coligada}
+
+    abertas, descartes = [], []
+    for numero, fonte in numeros:
+        for c in rm.cotacoes_por_codigo(numero):
+            if permitidas and c["coligada"] not in permitidas:
+                descartes.append(f"{numero} na coligada {c['coligada']} (fora de AGENTE_COLIGADAS)")
+            elif c["status"] == "6":
+                descartes.append(f"{numero} na coligada {c['coligada']} (encerrada)")
+            else:
+                abertas.append({"codcotacao": numero, "fonte": fonte, **c})
+
+    if not abertas:
+        detalhe = "; ".join(descartes) if descartes else f"nenhum dos números existe no RM: {[n for n, _ in numeros]}"
+        return {**vazio, "erro": f"a cotação ({detalhe})"}
+
+    candidatas = []
+    for c in abertas:
+        rmc = rm.com_coligada(c["coligada"])
+        doc = rmc.ler_cotacao(c["codcotacao"])
+        fornecedores = rmc.fornecedores_cotacao(doc)
+
+        if codfornecedor:
+            forn = None
+            casa = any(f["codcfo"] == codfornecedor for f in fornecedores)
+        else:
+            forn = identificar_fornecedor(fornecedores, proposta=proposta, texto_pdf=texto_pdf,
+                                          remetente=remetente, corpo=corpo)
+            casa = bool(forn["codcfo"])
+        candidatas.append({**c, "doc": doc, "rm": rmc, "fornecedor": forn, "casa": casa})
+
+    resumo = [f"{c['codcotacao']}/coligada {c['coligada']}" for c in candidatas]
+    casam = [c for c in candidatas if c["casa"]]
+
+    if len(casam) > 1:
+        return {**vazio, "candidatas": resumo,
+                "erro": "a cotação (o número e o fornecedor batem com mais de uma cotação aberta: "
+                        f"{', '.join(r for r, c in zip(resumo, candidatas) if c['casa'])})"}
+
+    # Uma só cotação aberta com esse número: segue com ela mesmo sem o fornecedor identificado,
+    # para o aviso ao comprador trazer o ranking dos convidados
+    escolhida = casam[0] if casam else (candidatas[0] if len(candidatas) == 1 else None)
+
+    if escolhida is None:
+        return {**vazio, "candidatas": resumo,
+                "erro": f"a cotação (o fornecedor não está entre os convidados de nenhuma das {len(candidatas)} "
+                        f"cotações abertas com esse número: {', '.join(resumo)})"}
+    motivo = f"encontrada no {escolhida['fonte']}, coligada {escolhida['coligada']}"
+
+    if len(candidatas) > 1:
+        motivo += f" (desempate pelo fornecedor entre {len(candidatas)} coligadas)"
+
+    return {"codcotacao": escolhida["codcotacao"], "coligada": escolhida["coligada"], "doc": escolhida["doc"],
+            "rm": escolhida["rm"], "fornecedor": escolhida["fornecedor"], "motivo": motivo, "candidatas": resumo}
 
 
 def _pontuar(forn: dict, *, cnpjs: set[str], emails: set[str], telefones: set[str], nome_extraido: str,

@@ -207,7 +207,7 @@ def _sugerir(julgamento: str, itens: list[dict], fornecedores: dict) -> dict:
             "por_item": por_item, "total_por_item": total_por_item}
 
 
-def equalizar(codcotacao: str, coligada: int = 42) -> dict:
+def equalizar(codcotacao: str, coligada: int) -> dict:
     rm = RmClient(coligada)
     doc = rm.ler_cotacao(codcotacao)
     historico = {}
@@ -292,7 +292,7 @@ if __name__ == "__main__":
 
     p = argparse.ArgumentParser(description="Quadro comparativo e sugestão de vencedor da cotação")
     p.add_argument("--cotacao", required=True)
-    p.add_argument("--coligada", type=int, default=42)
+    p.add_argument("--coligada", type=int, required=True, help="a numeração da cotação se repete entre coligadas")
     p.add_argument("--notificar", action="store_true", help="envia o quadro ao comprador")
     a = p.parse_args()
 

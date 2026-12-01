@@ -1,3 +1,4 @@
+import copy
 import os
 import re
 import base64
@@ -113,6 +114,25 @@ class RmClient:
     # ------------------------------------------------------------------
     # API pública
     # ------------------------------------------------------------------
+
+    def com_coligada(self, coligada: int) -> "RmClient":
+        """Cópia do cliente apontando para outra coligada (contexto SOAP, chaves e filtros)."""
+        outro = copy.copy(self)
+        outro.coligada = int(coligada)
+        return outro
+
+    def cotacoes_por_codigo(self, codcotacao: str) -> list[dict]:
+        """Todas as cotações com esse número, em qualquer coligada.
+
+        A numeração recomeça em cada coligada (2026.000401 existe em 7 coligadas da homologação),
+        então o número sozinho não identifica a cotação.
+        """
+        xml = self._soap("ReadView", "CmpCotacaoData", filtro=f"TCCOTACAO.CODCOTACAO='{codcotacao}'")
+        if not xml:
+            return []
+        return [{"coligada": int(t.findtext("CODCOLIGADA")), "status": t.findtext("STSCOTACAO"),
+                 "data": (t.findtext("DATCOTACAO") or "")[:10], "descricao": (t.findtext("DESCRICAO") or "").strip()}
+                for t in ET.fromstring(xml).findall("TCCOTACAO")]
 
     def ler_cotacao(self, codcotacao: str) -> ET.Element:
         """Lê a cotação do RM e retorna o XML como ElementTree (sem os blocos de imagem)"""

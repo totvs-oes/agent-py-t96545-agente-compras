@@ -117,7 +117,7 @@ O comprador valida a sugestão.
 - `agente2.py`: orquestrador. Lê a caixa (pasta de `.eml`, mesmo formato do IMAP), registra cada PDF (sem PDF, lê a proposta escrita no corpo do e-mail: corta a citação do pedido original, só chama o LLM se houver algo parecido com preço e grava o texto como .txt anexado na cotação), avisa pendências e, quando a cotação fecha (prazo de resposta vencido ou 3 propostas), equaliza e envia o quadro. `--salvar` grava no RM e move os e-mails para `processados/`; sem ele é simulação
 - `caixa_imap.py`: leitor IMAP (`agente2.py --imap`). Baixa os e-mails dos últimos `IMAP_DESDE_DIAS` (15) como `imap_<uid>.eml` com BODY.PEEK (não marca lido) e guarda os UIDs processados em `imap_estado.json`. Só mexe no servidor com `--salvar`, conforme `IMAP_ACAO`: `nada` (padrão, a caixa é compartilhada), `lido` ou `mover` (`IMAP_PASTA_OK`/`IMAP_PASTA_ERRO`). Senha (`IMAP_PASS`) ou OAuth2 XOAUTH2 (`IMAP_OAUTH_TOKEN`, necessário no Microsoft 365/Google). Testado só com servidor falso (`testes/teste_caixa_imap.py`); falta o acesso real
 - `extrator.py`: chama a API de PDF (`svc-py-shared-pdf-extractor`, `localhost:8000`), texto + LLM com JSON Schema: itens, preço por unidade de venda, total da linha, frete (tipo, total, por item), condição de pagamento em dias, validade/prazo (dias ou data), dados do fornecedor, observações (preço alternativo, cobranças extras, itens por conta do cliente; vão para a TXTOBSERVACAO) e o trecho literal que justifica o frete (`frete_evidencia`): sem evidência de transporte, o frete não é gravado. Com colunas FOB e CIF, o tipo de frete é o da coluna do preço
-- `identificador.py`: acha a cotação (`20xx.xxxxxx` no assunto > corpo > nome do arquivo > PDF, validada no RM) e o fornecedor entre os convidados (CNPJ > e-mail > telefone > nome). Sem evidência clara, não grava
+- `identificador.py`: acha a cotação (`20xx.xxxxxx` no assunto > corpo > nome do arquivo > PDF) e o fornecedor entre os convidados (CNPJ > e-mail > telefone > nome). **O número da cotação recomeça em cada coligada** (em 2026: 6.437 cotações em 36 coligadas, 653 números repetidos; a 2026.000401 existe em 7). `localizar_cotacao` procura o número em todas as coligadas (`rm.cotacoes_por_codigo`) ou só nas de `AGENTE_COLIGADAS` (homologação: `42`), descarta as encerradas (STSCOTACAO 6) e desempata pelo fornecedor convidado; se sobrar mais de uma, não grava. Daí em diante tudo roda na coligada da cotação (`rm.com_coligada`). O estado do `agente2.py` guarda `cotação;coligada`. Sem evidência clara, não grava. Teste sem RM: `testes/teste_localizar_cotacao.py`
 - `tradutor.py`: tradução de produto (acima)
 - `pagamento.py`: dias da condição → CODCPG do RM (`MovCPGData`; desempate pelos códigos usados: 099, 012, 003, 025)
 - `registrador.py`: monta o diff e grava via SOAP (preço por item, prazo, validade, contato, nº do orçamento, CODCPG, FRETECIFOUFOB, VALORFRETE, observação) e anexa o PDF da proposta ao fornecedor (também quando há itens pendentes; não duplica se o mesmo arquivo já estiver anexado)
@@ -265,12 +265,13 @@ Só tem especificação funcional (v1.1). **Não há especificação técnica**,
 8. A técnica do Agente 2 cita `TPRDCFOCOLAB.CODPRODFORN`: a coluna real é `CODPRDFORNECEDOR`. O campo da tela de produto (`TPRDCFO.CODNOFORN`) existe, mas está vazio
 9. "CFOVENCEDOR = 1 sinaliza o vencedor" não vale durante a cotação (todos os que cotaram ficam com 1)
 10. O Agente 1 cria cotações com julgamento P (por item), mas 97% das cotações da IBEN usam G (global)
+11. A especificação trata o número da cotação como identificador único, mas ele recomeça em cada coligada: o assunto "Pedido de Orçamento nº 2026.000401" não diz a coligada. Pedido ao cliente: incluir coligada/obra no texto padrão do e-mail
 
 ## Pendências do cliente (bloqueadoras)
 - Limpeza do cadastro de fornecedores (grupos e e-mails comerciais): em standby
 - Mapeamento dos insumos padronizados e do tipo de compra (volume único x ressuprimento): Wélliton com Joyce e Viviane
 - Checklist de cotação por tipo de material (existe para concreto)
-- Texto padrão do e-mail parametrizado no RM
+- Texto padrão do e-mail parametrizado no RM (incluir a coligada ou a obra no assunto, porque o número da cotação se repete entre coligadas)
 - Planilha padrão de orçamento (G-7): **descartada por enquanto** (decisão de 24/11). O agente lê formato livre
 - Avaliação de anexar PDFs automaticamente ao mapa de cotação
 - Ambiente:
