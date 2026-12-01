@@ -130,6 +130,9 @@ avisos/
 caixa/
 caixa_teste/
 
+# Resultados da avaliação em lote (testes/avaliar_lote.py): trazem preços reais de fornecedores
+resultados_lote/
+
 # Environments
 .env
 .venv

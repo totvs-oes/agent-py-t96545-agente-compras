@@ -124,7 +124,8 @@ O comprador valida a sugestão.
 - `notificador.py`: e-mail ao comprador (pendências, proposta não identificada, sem itens lidos, e-mail sem PDF, quadro). Sem `SMTP_HOST` salva `.eml` em `avisos/`; em homologação só envia para `NOTIFICAR_PARA`
 - `equalizador.py`: quadro comparativo por item (preço × quantidade pedida + frete rateado; FOB sem frete recebe frete estimado pela média das CIF), julgamento G (um fornecedor) ou P/I (por item), última compra, alertas. **Só sugere: não grava vencedor no RM**
 - Parâmetros no `.env` (aguardam decisão do time): `FAIXA_DESVIO` (0,20), `TAXA_MENSAL` (0 = sem ajuste financeiro), `PRAZO_PAGTO_PADRAO` (28), `MIN_PROPOSTAS` (3), `TRADUCAO_CONFIANCA_MINIMA` (0,75)
-- Teste em lote nos 18 processos de `C:\iben\agente2\PROCESSOS`: 279 itens extraídos, ~72% casados automaticamente (fora 2 pastas com pedido mal lido); os 4 PDFs escaneados agora passam pelo OCR da API de PDF (LLM com visão, só nas páginas sem texto; validado em 30/11)
+- Teste em lote nos 18 processos de `C:\iben\agente2\PROCESSOS` (`python testes/avaliar_lote.py`, resultado em `resultados_lote/`, fora do git). Rodada de 01/12: 34 propostas sem erro (inclusive os 4 escaneados, lidos pelo OCR), 288 itens extraídos, preço × quantidade = total em 97% das linhas, 66% dos itens pedidos cobertos automaticamente (99/151; 70% nas mesmas propostas de 26/11), fora 2 pastas com a solicitação mal lida (0027 e 0088). As pendências dos escaneados são diferenças reais de especificação
+- `testes/montar_caixa_402.py`: monta a caixa de teste com 7 e-mails (3 PDFs, sem número, dúvida, proposta no corpo, "não temos") para rodar `agente2.py --caixa caixa_teste` de ponta a ponta
 - O LLM varia entre execuções (trocou preço, prazo e frete em rodadas diferentes): por isso as travas em código; nunca confiar só no LLM para números
 
 ### ✅ Caminho que FUNCIONA para gravar orçamento: SOAP wsDataServer (validado em 24/11/2026)
