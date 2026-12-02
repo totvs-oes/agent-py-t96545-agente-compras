@@ -163,7 +163,8 @@ def situacao_cotacao(rm: RmClient, codcotacao: str) -> dict:
             "fechada": prazo_vencido or len(cotados) >= MIN_PROPOSTAS, "assinatura": assinatura}
 
 
-def rodar(caixa: Path, *, salvar: bool, notificar: bool, imap: CaixaImap | None = None) -> dict:
+def rodar(caixa: Path, *, salvar: bool, notificar: bool, imap: CaixaImap | None = None,
+          enviar_aviso=enviar) -> dict:
     """Processa os .eml da pasta. Com imap, antes baixa os e-mails novos do servidor para a pasta e,
     com salvar, marca no servidor cada e-mail concluído (sem salvar, o servidor não é tocado)."""
     caixa.mkdir(parents=True, exist_ok=True)
@@ -178,7 +179,7 @@ def rodar(caixa: Path, *, salvar: bool, notificar: bool, imap: CaixaImap | None 
     resultados = []
     for caminho in emails:
         try:
-            res = processar_email(caminho, salvar=salvar, notificar=notificar)
+            res = processar_email(caminho, salvar=salvar, notificar=notificar, enviar_aviso=enviar_aviso)
             destino = "processados"
         except Exception as e:
             log.exception("Falha ao processar %s", caminho.name)
@@ -226,7 +227,7 @@ def rodar(caixa: Path, *, salvar: bool, notificar: bool, imap: CaixaImap | None 
             continue
         quadro = equalizar(cod, coligada)
         texto = texto_quadro(quadro)
-        envio = enviar(aviso_quadro(quadro, texto)) if notificar else None
+        envio = enviar_aviso(aviso_quadro(quadro, texto)) if notificar else None
         quadros.append({"codcotacao": cod, "coligada": coligada, "motivo": motivo, "texto": texto, "aviso": envio})
         if salvar:
             info["assinatura_quadro"] = sit["assinatura"]
