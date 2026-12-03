@@ -13,8 +13,10 @@ from app.exceptions import (
     ServicoExternoError,
     RodadaEmAndamentoError,
     CaixaNaoConfiguradaError,
+    RodadaNaoEncontradaError,
+    AvisoNaoEncontradoError,
 )
-from app.routers import cotacoes, emails, rodadas
+from app.routers import cotacoes, emails, rodadas, avisos
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -35,6 +37,8 @@ _STATUS_POR_ERRO = {
     RodadaEmAndamentoError: 409,
     CaixaNaoConfiguradaError: 503,
     EmailMuitoGrandeError: 413,
+    RodadaNaoEncontradaError: 404,
+    AvisoNaoEncontradoError: 404,
 }
 
 def _handler(codigo: int):
@@ -50,3 +54,4 @@ for _error, _codigo in _STATUS_POR_ERRO.items():
 app.include_router(cotacoes.router, prefix="/api/v1", dependencies=[Depends(exigir_api_key)])
 app.include_router(emails.router, prefix="/api/v1", dependencies=[Depends(exigir_api_key)])
 app.include_router(rodadas.router, prefix="/api/v1", dependencies=[Depends(exigir_api_key)])
+app.include_router(avisos.router, prefix="/api/v1", dependencies=[Depends(exigir_api_key)])

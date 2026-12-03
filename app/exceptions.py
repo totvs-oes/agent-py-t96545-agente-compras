@@ -27,3 +27,9 @@ class RodadaEmAndamentoError(ErroAgente):
 
 class CaixaNaoConfiguradaError(ErroAgente):
     """Faltam as variáveis IMAP_* para ler a caixa de e-mail"""
+
+class RodadaNaoEncontradaError(ErroAgente):
+    """Não existe rodada com esse id"""
+
+class AvisoNaoEncontradoError(ErroAgente):
+    """Não existe aviso com esse id"""

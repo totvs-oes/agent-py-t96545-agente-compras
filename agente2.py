@@ -199,6 +199,13 @@ def rodar(caixa: Path, *, salvar: bool, notificar: bool, imap: CaixaImap | None 
                 # O número da cotação se repete entre coligadas: a chave do estado leva as duas coisas
                 estado["cotacoes"].setdefault(f"{p['codcotacao']};{p['coligada']}", {})
 
+    def gravar_estado() -> None:
+        if salvar:
+            arq_estado.write_text(json.dumps(estado, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # Os e-mails já foram movidos: as cotações deles são guardadas antes de equalizar, para não se perderem
+    gravar_estado()
+
     rm_base = RmClient()
     quadros = []
     for chave, info in estado["cotacoes"].items():
@@ -225,16 +232,19 @@ def rodar(caixa: Path, *, salvar: bool, notificar: bool, imap: CaixaImap | None 
         if info.get("assinatura_quadro") == sit["assinatura"]:
             log.info("Cotação %s: quadro já enviado e nada mudou", cod)
             continue
-        quadro = equalizar(cod, coligada)
-        texto = texto_quadro(quadro)
-        envio = enviar_aviso(aviso_quadro(quadro, texto)) if notificar else None
+        try:
+            quadro = equalizar(cod, coligada)
+            texto = texto_quadro(quadro)
+            envio = enviar_aviso(aviso_quadro(quadro, texto)) if notificar else None
+        except Exception:  # uma cotação com problema não derruba a rodada; tenta de novo na próxima
+            log.exception("Falha ao equalizar a cotação %s", chave)
+            continue
         quadros.append({"codcotacao": cod, "coligada": coligada, "motivo": motivo, "texto": texto, "aviso": envio})
         if salvar:
             info["assinatura_quadro"] = sit["assinatura"]
             info["quadro_enviado_em"] = datetime.now().isoformat(timespec="seconds")
 
-    if salvar:
-        arq_estado.write_text(json.dumps(estado, ensure_ascii=False, indent=2), encoding="utf-8")
+    gravar_estado()
     return {"emails": resultados, "quadros": quadros}
 
 

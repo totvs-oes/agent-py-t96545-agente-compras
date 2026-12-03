@@ -14,20 +14,28 @@ from app.exceptions import RodadaEmAndamentoError
 _gravacao = threading.Lock()
 _rodada = threading.Lock()
 
-@contextmanager
-def travar_gravacao():
-    with _gravacao:
-        yield
+
+def reservar_rodada() -> None:
+    """Uma rodada por vez. Não espera: se já há uma em andamento, quem chega depois recebe erro,
+    o que protege contra dois CRONs sobrepostos baixando e processando a mesma caixa."""
+    if not _rodada.acquire(blocking=False):
+        raise RodadaEmAndamentoError("Já existe uma rodada em andamento. Tente de novo quando ela terminar")
+    
+
+def liberar_rodada() -> None:
+    _rodada.release()
 
 
 @contextmanager
 def trava_rodada():
-    """Uma rodada por vez. Não espera: se já há uma em andamento, quem chega depois recebe erro
-       O que proteje contra dois CRONs sobrepostos baixando e processando a mesma caixa"""
-    if not _rodada.acquire(blocking=False):
-        raise RodadaEmAndamentoError("Já existe uma rodada em andamento. Tente de novo quando ela terminar")
-
+    reservar_rodada()
     try:
         yield
     finally:
-        _rodada.release()
+        liberar_rodada()
+
+
+@contextmanager
+def travar_gravacao():
+    with _gravacao:
+        yield

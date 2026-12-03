@@ -13,11 +13,15 @@ Com TESTE_INTEGRACAO=1 rodam também os testes contra o RM de homologação (cot
     $env:TESTE_INTEGRACAO=1; python testes/teste_api.py      (PowerShell)
 """
 import base64
+import imaplib
 import json
 import logging
 import os
 import sys
 import tempfile
+import threading
+import time
+from contextlib import contextmanager
 from datetime import datetime
 from email.message import EmailMessage
 from pathlib import Path
@@ -43,7 +47,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 import agente2  # noqa: E402
 from app import config, travas  # noqa: E402
 from app.main import app  # noqa: E402
-from app.services import cotacao_service, rodadas_service  # noqa: E402
+from app.services import armazenamento, cotacao_service, rodadas_service  # noqa: E402
 from caixa_imap import CaixaImap  # noqa: E402
 from equalizador import _sugerir  # noqa: E402
 from rm_client import RmRecusouGravacao  # noqa: E402
@@ -272,17 +276,69 @@ def teste_email_erros_do_rm_e_dos_servicos():
             esperar(enviar_eml(eml("a", "b")), status)
 
 
-# ── rodadas (POST /rodadas) ─────────────────────────────────────────────────
+# ── rodadas em segundo plano e fila de avisos ───────────────────────────────
 
 def _imap_falso(mensagens: dict[str, bytes], pasta_estado: Path, **kw) -> tuple[ImapFalso, CaixaImap]:
     falso = ImapFalso(mensagens)
     return falso, CaixaImap(pasta_estado, host="imap.exemplo", user="compras@x", senha="s", cliente=falso, **kw)
 
 
+@contextmanager
+def ambiente_de_rodada(mensagens=None, **kw_imap):
+    """ESTADO_DIR temporário e IMAP simulado."""
+    with tempfile.TemporaryDirectory() as tmp, \
+            mock.patch.object(config, "ESTADO_DIR", Path(tmp)), \
+            mock.patch.object(config, "CAIXA_DIR", Path(tmp) / "caixa"):
+        falso, caixa = _imap_falso(mensagens or {}, config.CAIXA_DIR, **kw_imap)
+        with mock.patch.object(rodadas_service, "_caixa_imap", lambda: caixa):
+            try:
+                yield falso
+            finally:
+                esperar_fim()  # nenhuma thread pode sobrar escrevendo na pasta temporária
+
+
+def esperar_fim(segundos: float = 30) -> None:
+    limite = time.time() + segundos
+    while travas._rodada.locked():
+        assert time.time() < limite, "a rodada não terminou"
+        time.sleep(0.02)
+
+
+def rodar_ate_o_fim(salvar: bool = False) -> dict:
+    inicio = esperar(c.post(f"/api/v1/rodadas?salvar={str(salvar).lower()}", headers=H), 202)
+    assert inicio["status"] == "em andamento" and inicio["salvar"] is salvar
+    esperar_fim()
+    return esperar(c.get(f"/api/v1/rodadas/{inicio['id']}", headers=H), 200)
+
+
+def pendentes(limite: int = 10) -> dict:
+    return esperar(c.get(f"/api/v1/avisos/pendentes?limite={limite}", headers=H), 200)
+
+
+def rodar_falso(para=SEM_DESTINATARIO, avisos=1, erro=None):
+    """Substitui agente2.rodar: gera avisos e devolve um resultado (ou levanta o erro depois dos avisos)."""
+    def falsa(caixa, *, salvar, notificar, imap, enviar_aviso):
+        for _ in range(avisos):
+            enviar_aviso(aviso_com_pdf(para))
+        if erro:
+            raise erro
+        return {"emails": [resultado_bruto("imap_1.eml", salvar=salvar),
+                           {"email": "imap_2.eml", "situacao": "erro: falhou", "propostas": []}],
+                "quadros": [{"codcotacao": "2026.000402", "coligada": 42, "motivo": "3 proposta(s)",
+                             "texto": "quadro", "aviso": "coletado"}]}
+    return falsa
+
+
+def teste_avisos_exigem_chave_401():
+    esperar(c.get("/api/v1/avisos/pendentes"), 401)
+    esperar(c.post("/api/v1/avisos/x/enviado"), 401)
+
+
 def teste_rodada_sem_imap_configurado_503():
     vazias = {v: "" for v in ("IMAP_HOST", "IMAP_USER", "IMAP_PASS", "IMAP_OAUTH_TOKEN")}
     with mock.patch.dict(os.environ, vazias):
         assert "IMAP_HOST" in esperar(c.post("/api/v1/rodadas", headers=H), 503)["detail"]
+    assert not travas._rodada.locked(), "configuração errada não pode deixar a rodada reservada"
 
 
 def teste_rodada_com_outra_em_andamento_409():
@@ -291,64 +347,112 @@ def teste_rodada_com_outra_em_andamento_409():
     assert not travas._rodada.locked()
 
 
-def teste_rodada_traduz_o_resultado_e_segura_as_travas():
-    vistas = []
+def teste_rodada_responde_na_hora_e_roda_em_segundo_plano():
+    liberar, vistas = threading.Event(), []
 
-    def falsa(caixa, *, salvar, notificar, imap, enviar_aviso):
-        vistas.append({"salvar": salvar, "gravacao": travas._gravacao.locked(), "rodada": travas._rodada.locked()})
-        enviar_aviso(aviso_com_pdf())
-        return {"emails": [resultado_bruto("imap_1.eml", salvar=salvar),
-                           {"email": "imap_2.eml", "situacao": "erro: falhou", "propostas": []}],
-                "quadros": [{"codcotacao": "2026.000402", "coligada": 42, "motivo": "3 proposta(s)",
-                             "texto": "quadro", "aviso": "coletado"}]}
+    def lenta(caixa, *, salvar, notificar, imap, enviar_aviso):
+        vistas.append({"gravacao": travas._gravacao.locked()})
+        assert liberar.wait(20), "o teste não liberou a rodada"
+        return {"emails": [], "quadros": []}
 
-    with tempfile.TemporaryDirectory() as tmp, \
-            mock.patch.object(config, "CAIXA_DIR", Path(tmp)), \
-            mock.patch.object(rodadas_service, "_caixa_imap", lambda: _imap_falso({}, Path(tmp))[1]), \
-            mock.patch.object(agente2, "rodar", falsa):
-        sim = esperar(c.post("/api/v1/rodadas", headers=H), 200)
-        grav = esperar(c.post("/api/v1/rodadas?salvar=true", headers=H), 200)
-    assert vistas == [{"salvar": False, "gravacao": False, "rodada": True},
-                      {"salvar": True, "gravacao": True, "rodada": True}]
-    assert not travas._rodada.locked() and not travas._gravacao.locked()
-    assert sim["salvou"] is False and grav["salvou"] is True
-    assert [e["email"] for e in sim["emails"]] == ["imap_1.eml", "imap_2.eml"]
-    assert sim["emails"][1]["situacao"] == "erro: falhou" and sim["emails"][1]["assunto"] == ""
-    assert sim["quadros"] == [{"codcotacao": "2026.000402", "coligada": 42, "motivo": "3 proposta(s)",
-                               "texto": "quadro"}]
-    assert sim["avisos"][0]["anexos"][0]["nome"] == "proposta.pdf"
+    with ambiente_de_rodada(), mock.patch.object(agente2, "rodar", lenta):
+        inicio = esperar(c.post("/api/v1/rodadas?salvar=true", headers=H), 202)  # volta com a rodada ainda rodando
+        url = f"/api/v1/rodadas/{inicio['id']}"
+        andando = esperar(c.get(url, headers=H), 200)
+        assert andando["status"] == "em andamento" and andando["resultado"] is None
+        esperar(c.post("/api/v1/rodadas", headers=H), 409)
+        liberar.set()
+        esperar_fim()
+        fim = esperar(c.get(url, headers=H), 200)
+    assert fim["status"] == "concluida" and fim["terminada_em"] and fim["resultado"]["salvou"] is True
+    assert vistas == [{"gravacao": True}], "gravando, a rodada segura a fila de gravações"
+    assert not travas._gravacao.locked()
 
 
-def teste_rodada_falhas_externas_502():
-    import imaplib
-    for erro in (OSError("rede"), imaplib.IMAP4.error("login falhou"), requests.ConnectionError("rm")):
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(config, "CAIXA_DIR", Path(tmp)), \
-                mock.patch.object(rodadas_service, "_caixa_imap", lambda: _imap_falso({}, Path(tmp))[1]), \
-                mock.patch.object(agente2, "rodar", side_effect=erro):
-            esperar(c.post("/api/v1/rodadas", headers=H), 502)
-        assert not travas._rodada.locked()
+def teste_rodada_resultado_e_simulacao_nao_enfileira():
+    with ambiente_de_rodada(), mock.patch.object(agente2, "rodar", rodar_falso()):
+        r = rodar_ate_o_fim(salvar=False)
+        fila = pendentes()
+    res = r["resultado"]
+    assert r["status"] == "concluida" and res["salvou"] is False
+    assert [e["email"] for e in res["emails"]] == ["imap_1.eml", "imap_2.eml"]
+    assert res["quadros"][0]["codcotacao"] == "2026.000402" and res["avisos"][0]["anexos"]
+    assert fila == {"avisos": [], "total_pendentes": 0, "sem_destinatario": 0}, "simulação não manda nada"
+
+
+def teste_avisos_fila_confirmacao_e_formato_do_email_node():
+    with ambiente_de_rodada(), mock.patch.object(agente2, "rodar", rodar_falso(para="c@exemplo.com", avisos=3)):
+        rodada = rodar_ate_o_fim(salvar=True)
+        fila = pendentes(limite=2)
+        assert fila["total_pendentes"] == 3 and len(fila["avisos"]) == 2
+        a = fila["avisos"][0]
+        assert a["id"] == f"{rodada['id']}-001" and a["para"] == "c@exemplo.com" and a["corpo"].strip()
+        anexo = a["attachments"][0]
+        assert set(anexo) == {"filename", "content", "content_type"} and anexo["content_type"] == "application/pdf"
+        assert base64.b64decode(anexo["content"]).startswith(b"%PDF")
+        url = f"/api/v1/avisos/{a['id']}/enviado"
+        assert esperar(c.post(url, headers=H), 200)["status"] == "enviado"
+        esperar(c.post(url, headers=H), 200)  # repetir não é erro
+        depois = pendentes()
+        assert depois["total_pendentes"] == 2 and a["id"] not in [x["id"] for x in depois["avisos"]]
+        esperar(c.post("/api/v1/avisos/20260101T000000-abcdef-001/enviado", headers=H), 404)
+        esperar(c.post("/api/v1/avisos/..%5C..%5Csegredo/enviado", headers=H), 404)
+
+
+def teste_aviso_sem_destinatario_nao_entra_nos_pendentes():
+    with ambiente_de_rodada(), mock.patch.object(agente2, "rodar", rodar_falso()):
+        rodar_ate_o_fim(salvar=True)
+        assert pendentes() == {"avisos": [], "total_pendentes": 0, "sem_destinatario": 1}
+
+
+def teste_aviso_nao_se_perde_se_a_rodada_cair():
+    falha = rodar_falso(para="c@exemplo.com", erro=requests.ConnectionError("RM caiu"))
+    with ambiente_de_rodada(), mock.patch.object(agente2, "rodar", falha):
+        r = rodar_ate_o_fim(salvar=True)
+        assert r["status"] == "falhou" and "RM caiu" in r["erro"] and r["resultado"] is None
+        assert pendentes()["total_pendentes"] == 1
+
+
+def teste_rodada_que_falha_fica_registrada_e_solta_as_travas():
+    for erro in (OSError("rede"), imaplib.IMAP4.error("login falhou"), KeyError("bug")):
+        with ambiente_de_rodada(), mock.patch.object(agente2, "rodar", side_effect=erro):
+            r = rodar_ate_o_fim(salvar=True)
+        assert r["status"] == "falhou" and r["erro"]
+        assert not travas._rodada.locked() and not travas._gravacao.locked()
+
+
+def teste_rodada_interrompida_por_reinicio_e_inexistente():
+    with ambiente_de_rodada():
+        armazenamento.gravar_rodada({"id": "20260101T000000-abcdef", "status": "em andamento", "salvar": True,
+                                     "iniciada_em": "2026-01-01T00:00:00", "terminada_em": None, "erro": None,
+                                     "resultado": None})
+        r = esperar(c.get("/api/v1/rodadas/20260101T000000-abcdef", headers=H), 200)
+        assert r["status"] == "falhou" and "interrompida" in r["erro"]
+        esperar(c.get("/api/v1/rodadas/20260101T000000-000000", headers=H), 404)
+        esperar(c.get("/api/v1/rodadas/qualquer-coisa", headers=H), 404)
 
 
 def teste_rodada_de_ponta_a_ponta_com_imap_simulado():
     """O agente de verdade (agente2.rodar), com um IMAP simulado e e-mails que não precisam de RM nem de LLM."""
     mensagens = {"1": eml("Dúvida sobre a cotação", "Qual o endereço de entrega?"),
                  "2": eml("Re: Pedido de Orçamento", "Olá, no momento não temos esse produto.")}
-    with tempfile.TemporaryDirectory() as tmp, mock.patch.object(config, "CAIXA_DIR", Path(tmp) / "caixa"):
-        falso, caixa = _imap_falso(mensagens, config.CAIXA_DIR, acao="mover")
-        with mock.patch.object(rodadas_service, "_caixa_imap", lambda: caixa):
-            sim = esperar(c.post("/api/v1/rodadas", headers=H), 200)
-            assert [e["situacao"] for e in sim["emails"]] == ["sem proposta", "sem proposta"]
-            assert [a["pode_enviar"] for a in sim["avisos"]] == [False, False] and len(sim["avisos"]) == 2
-            assert set(falso.caixas["INBOX"]) == {"1", "2"} and not (config.CAIXA_DIR / "estado.json").exists(), \
-                "simulação não mexe no servidor nem no estado"
+    with ambiente_de_rodada(mensagens, acao="mover") as falso, \
+            mock.patch.dict(os.environ, {"NOTIFICAR_PARA": "teste@exemplo.com"}):
+        sim = rodar_ate_o_fim()["resultado"]
+        assert [e["situacao"] for e in sim["emails"]] == ["sem proposta", "sem proposta"]
+        assert set(falso.caixas["INBOX"]) == {"1", "2"} and pendentes()["total_pendentes"] == 0
+        assert not (config.CAIXA_DIR / "estado.json").exists(), "simulação não mexe no servidor nem no estado"
 
-            grav = esperar(c.post("/api/v1/rodadas?salvar=true", headers=H), 200)
-            assert len(grav["emails"]) == 2
-            assert falso.caixas["INBOX"] == {} and set(falso.caixas["Agente/Processados"]) == {"1", "2"}
+        grav = rodar_ate_o_fim(salvar=True)["resultado"]
+        assert len(grav["emails"]) == 2
+        assert falso.caixas["INBOX"] == {} and set(falso.caixas["Agente/Processados"]) == {"1", "2"}
+        fila = pendentes()
+        assert fila["total_pendentes"] == 2 and {a["para"] for a in fila["avisos"]} == {"teste@exemplo.com"}
+        for a in fila["avisos"]:
+            esperar(c.post(f"/api/v1/avisos/{a['id']}/enviado", headers=H), 200)
 
-            depois = esperar(c.post("/api/v1/rodadas?salvar=true", headers=H), 200)
-            assert depois["emails"] == [] and depois["avisos"] == [], "nada novo: nada se repete"
+        depois = rodar_ate_o_fim(salvar=True)["resultado"]
+        assert depois["emails"] == [] and pendentes()["total_pendentes"] == 0, "nada novo: nada se repete"
 
 
 # ── integração: RM de homologação, cotação 2026.000402 (TESTE_INTEGRACAO=1) ─
