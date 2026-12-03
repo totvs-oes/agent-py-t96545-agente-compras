@@ -5,11 +5,11 @@ description: "Contexto do projeto TOTVS IBEN (agentes de IA de compras no RM via
 
 # Projeto IBEN – Implantação de Agentes de IA | Agente de Compras
 
-Base consolidada a partir das atas de discovery (11/08, 14/08, 19/08, 21/08 e 03/09/2026), das especificações funcionais (v1.0 de 24/09 e v1.1 de 16/10), das especificações técnicas dos Agentes 1 e 2, do plano de pendências e da planilha de carteiras. Situação registrada em 23/11/2026, quando o Jamil entrou no projeto, e atualizada em 30/11/2026.
+Base consolidada a partir das atas de discovery (11/08, 14/08, 19/08, 21/08 e 03/09/2026), das especificações funcionais (v1.0 de 24/09 e v1.1 de 16/10), das especificações técnicas dos Agentes 1 e 2, do plano de pendências e da planilha de carteiras. Situação registrada em 23/11/2026, quando o Jamil entrou no projeto, e atualizada em 03/12/2026.
 
-## Status atual (30/11/2026)
+## Status atual (03/12/2026)
 - **Agente 1:** pronto, construído pelo Kaio. Rodou em homologação em 17/11 (exemplo: solicitação 8550 / Mov. 000001411 → cotação 2026.000401)
-- **Agente 2: foco atual. É a entrega do Jamil.** Protótipo em Python rodando de ponta a ponta em homologação (ver "Protótipo do Agente 2" abaixo). Falta: IMAP (sem acesso), regra de urgência e portar para o LYNN
+- **Agente 2: foco atual. É a entrega do Jamil.** Protótipo em Python rodando de ponta a ponta em homologação, com API FastAPI e Docker (ver "Protótipo do Agente 2" e "API do Agente 2 e Docker" abaixo). Falta: acesso à caixa compras@ (IMAP pronto, nunca testado em caixa real), publicar a API e o leitor de PDF, criar as ferramentas no LYNN e a regra de urgência
 - **Agente 3:** na fila, sem previsão
 
 ## Identificação
@@ -127,6 +127,23 @@ O comprador valida a sugestão.
 - Teste em lote nos 18 processos de `C:\iben\agente2\PROCESSOS` (`python testes/avaliar_lote.py`, resultado em `resultados_lote/`, fora do git). Rodada de 01/12: 34 propostas sem erro (inclusive os 4 escaneados, lidos pelo OCR), 288 itens extraídos, preço × quantidade = total em 97% das linhas, 66% dos itens pedidos cobertos automaticamente (99/151; 70% nas mesmas propostas de 26/11), fora 2 pastas com a solicitação mal lida (0027 e 0088). As pendências dos escaneados são diferenças reais de especificação
 - `testes/montar_caixa_402.py`: monta a caixa de teste com 7 e-mails (3 PDFs, sem número, dúvida, proposta no corpo, "não temos") para rodar `agente2.py --caixa caixa_teste` de ponta a ponta
 - O LLM varia entre execuções (trocou preço, prazo e frete em rodadas diferentes): por isso as travas em código; nunca confiar só no LLM para números
+
+### API do Agente 2 e Docker (01 a 03/12/2026)
+O LYNN não executa Python: a lógica fica numa API FastAPI (`app/`, no mesmo repositório) que importa os módulos do agente, e o LYNN a chama por ferramentas HTTP. A linha de comando (`agente2.py`) continua funcionando. O código de `app/` é escrito pelo Jamil; Claude gera e valida numa cópia.
+
+Rotas (todas em `/api/v1` exigem o cabeçalho `X-API-Key` = `API_KEY`; `GET /` é a saúde):
+- `GET /cotacoes/{cod}/situacao?coligada=` — fechou? (prazo vencido ou MIN_PROPOSTAS), quantas propostas, assinatura
+- `GET /cotacoes/{cod}/quadro?coligada=` — sugestão (global ou por item), alertas, texto, e-mail pronto, quadro completo em `detalhe`
+- `POST /emails/processamento` — multipart `arquivo` (.eml) + `salvar` (padrão false = simulação)
+- `POST /rodadas?salvar=` — ciclo completo pela caixa IMAP (o que o CRON do LYNN chama)
+
+Decisões: avisos ao comprador **não são enviados pela API**; voltam em `avisos` (`para`, `assunto`, `corpo`, `pode_enviar`, `anexos` em base64) e o LYNN envia. Uma gravação no RM por vez e uma rodada por vez (409 se houver outra); por isso **1 worker**. Erros: 401, 403 (coligada fora de `AGENTE_COLIGADAS`), 404, 409, 413, 422 (inclui recusa do RM), 502 (RM/PDF/LLM/IMAP), 503 (sem `API_KEY` ou sem `IMAP_*`). Rotas síncronas (`def`) porque as chamadas bloqueiam. Variáveis da API: `API_KEY`, `ESTADO_DIR` (precisa ser persistente), `MAX_EMAIL_MB` (25).
+
+Testes: `python testes/teste_api.py` (22 offline, com RM/LLM falsos e IMAP simulado; fixture anonimizada em `testes/fixtures/quadro_402.json`) e `$env:TESTE_INTEGRACAO=1` (mais 3 contra a 402; precisa da API de PDF). Também `testes/teste_localizar_cotacao.py` e `testes/teste_caixa_imap.py`. Local: `fastapi dev .\app\main.py --port 8001` (a 8000 é do leitor de PDF).
+
+Docker: `docker compose up --build -d` no repositório do agente sobe `agente` (127.0.0.1:8001, volume `agente-dados` em `/dados`) e `leitor-pdf` (build de `../iben-leitor-pdf`, só na rede interna: **não tem autenticação** e usa o token do LLM do ambiente). Build testado pelo Jamil em 03/12. No `.env` o comentário vai na linha de cima: o Compose lê `VAR=   # comentário` como valor.
+
+Falta: publicar no "OCI" (provavelmente Oracle Cloud; confirmar) com HTTPS e segredos em cofre; criar as ferramentas no LYNN; confirmar se o `enviar_email` do LYNN aceita anexo. O card "Desenvolvimento da API no OCI" descreve um registro de status por fornecedor em cada cotação (0 aguardando, 1 recebido, 2 em negociação), que **não está implementado** (confirmar com quem criou; "em negociação" não foi achado no RM).
 
 ### ✅ Caminho que FUNCIONA para gravar orçamento: SOAP wsDataServer (validado em 24/11/2026)
 Testado na cotação 2026.000401, fornecedor 0018740: preço 9,80 e prazo 7 gravados, DESVIO calculado pelo RM = 0,6411. Script de referência: `cotacao_test/rm_cotacao.py`; a versão usada pelo agente é o `rm_client.py`.
@@ -280,6 +297,7 @@ Só tem especificação funcional (v1.1). **Não há especificação técnica**,
   - licença de integração
   - Go Global/RDP, se necessário
   - caixa compras@ com IMAP/SMTP
+  - ambiente para publicar a API (OCI) e acesso ao LYNN
 
 ## Plano de atuação do Jamil (proposto em 23/11/2026)
 - **Etapa 0 – Ambientação:**
@@ -302,6 +320,8 @@ Só tem especificação funcional (v1.1). **Não há especificação técnica**,
     - ✅ 27/11: quadro comparativo, sugestão (sem gravar vencedor), última compra (AG2_ULT_COMPRA)
     - Falta: regra de urgência (origem indefinida), ajuste financeiro (taxa indefinida), quadro em HTML
   - Fase 4: portar para o LYNN no padrão do Agente 1 e homologar com a Fernanda e a Marina
+    - ✅ 02/12: API FastAPI (`app/`) com testes; ✅ 03/12: Dockerfiles e docker-compose testados
+    - Falta: ambiente de publicação, ferramentas no LYNN, homologação com Suprimentos
 - **Etapa 3 – Agente 3:** fazer a reunião de validação, escrever a técnica e construir
 - **Etapa 4:** homologação com a IBEN, aceite (Wélliton), entrada em produção e acompanhamento pós-implantação
 - **Em paralelo:** acompanhar as pendências do cliente
