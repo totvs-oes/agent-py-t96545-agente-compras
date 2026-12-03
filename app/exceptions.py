@@ -21,3 +21,9 @@ class EmailMuitoGrandeError(ErroAgente):
 
 class ServicoExternoError(ErroAgente):
     """Falha em outro serviço usado no processamento: API de PDF, LLM ou o próprio RM"""
+
+class RodadaEmAndamentoError(ErroAgente):
+    """Já existe uma rodada em andamento (a caixa e o estado só aceitam uma por vez)"""
+
+class CaixaNaoConfiguradaError(ErroAgente):
+    """Faltam as variáveis IMAP_* para ler a caixa de e-mail"""

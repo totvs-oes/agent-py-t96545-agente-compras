@@ -37,7 +37,7 @@ def _validar_eml(conteudo: bytes) -> None:
     if not (msg["From"] or msg["Subject"]):
         raise EmailInvalidoError("O arquivo não parece um e-mail (.eml): não tem From nem Subject")
 
-def _proposta(p: dict) -> ResultadoProposta:
+def resultado_da_proposta(p: dict) -> ResultadoProposta:
     anexo = p.get("anexo")
     if anexo:
         anexo = f"falhou: {anexo['erro']}" if anexo.get("erro") else ("anexado" if anexo.get("gravado") else "já anexado")
@@ -84,6 +84,6 @@ def processar_email(conteudo: bytes, nome_arquivo: str, salvar: bool) -> Resulta
         remetente=bruto["remetente"],
         situacao=bruto["situacao"],
         salvou=salvar,
-        propostas=[_proposta(p) for p in bruto["propostas"]],
+        propostas=[resultado_da_proposta(p) for p in bruto["propostas"]],
         avisos=[aviso_da_mensagem(a) for a in avisos],
     )

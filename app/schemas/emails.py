@@ -17,11 +17,14 @@ class ResultadoProposta(BaseModel):
     erro: str | None = Field(description="Por que a proposta não foi identificada ou registrada")
 
 
-class ResultadoEmail(BaseModel):
-    email: str = Field(description="Nome do arquivo enviado")
+class ResumoEmail(BaseModel):
+    """O que aconteceu com um e-mail, sem os avisos (que a rodada junta numa lista só)"""
+    email: str = Field(description="Nome do arquivo enviado (na rodada, imap_<uid>.eml)")
     assunto: str
     remetente: str
-    situacao: str = Field(description="'registrado', 'com pendência' ou 'sem proposta'")
-    salvou: bool = Field(description="Valor de salvar: False = simulação, nada foi gravado no RM")
+    situacao: str = Field(description=" 'registrado', 'com pendência', 'sem proposta' ou 'erro' ")
     propostas: list[ResultadoProposta]
+
+class ResultadoEmail(ResumoEmail):
+    salvou: bool = Field(description="Valor de salvar: False = simulação, nada foi gravado no RM")
     avisos: list[AvisoEmail] = Field(description="E-mails ao comprador para o LYNN enviar (vazio se nada a avisar)")
