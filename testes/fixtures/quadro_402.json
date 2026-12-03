@@ -1,0 +1,251 @@
+{
+ "codcotacao": "2026.000402",
+ "julgamento": "P",
+ "data_cotacao": "2026-11-26T00:00:00",
+ "necessidade": "2026-11-26T00:00:00",
+ "fornecedores": {
+  "0000153": {
+   "codcfo": "0000153",
+   "nome": "FORNECEDOR A LTDA",
+   "cpg": "28 DIAS",
+   "dias_pagto": 28,
+   "frete_tipo": "CIF",
+   "frete_valor": 5229.96,
+   "prazo": 5,
+   "declinou": false
+  },
+  "0014170": {
+   "codcfo": "0014170",
+   "nome": "FORNECEDOR B LTDA",
+   "cpg": "30 DIAS",
+   "dias_pagto": 30,
+   "frete_tipo": "CIF",
+   "frete_valor": 5382.15,
+   "prazo": -1,
+   "declinou": false
+  },
+  "0018740": {
+   "codcfo": "0018740",
+   "nome": "FORNECEDOR C LTDA",
+   "cpg": "28 DIAS",
+   "dias_pagto": 28,
+   "frete_tipo": "FOB",
+   "frete_valor": 0.0,
+   "prazo": -1,
+   "declinou": false
+  }
+ },
+ "itens": [
+  {
+   "idprd": "63697",
+   "codigo": "01.018.001.0438",
+   "descricao": "BLOCO CERÂMICO DE VEDAÇÃO - 09 X 19 X 39 CM",
+   "quantidade": 10439.99,
+   "unidade": "UN",
+   "preco_ref": 2.6,
+   "propostas": [
+    {
+     "codcfo": "0014170",
+     "nome": "FORNECEDOR B LTDA",
+     "preco": 2.478,
+     "quantidade": 10439.99,
+     "material": 25870.29522,
+     "frete": 5131.780677027981,
+     "frete_estimado": false,
+     "fator_fin": 1.0,
+     "prazo": -1,
+     "cpg": "30 DIAS",
+     "frete_tipo": "CIF",
+     "alertas": [
+      "prazo de entrega não informado"
+     ],
+     "total": 31002.075897027982,
+     "unitario_equalizado": 2.9695503441122053
+    },
+    {
+     "codcfo": "0000153",
+     "nome": "FORNECEDOR A LTDA",
+     "preco": 2.54,
+     "quantidade": 10439.99,
+     "material": 26517.5746,
+     "frete": 5022.670651559124,
+     "frete_estimado": false,
+     "fator_fin": 1.0,
+     "prazo": 5,
+     "cpg": "28 DIAS",
+     "frete_tipo": "CIF",
+     "alertas": [
+      "entrega em 01/12 depois da necessidade (26/11)"
+     ],
+     "total": 31540.245251559125,
+     "unitario_equalizado": 3.021099182236681
+    },
+    {
+     "codcfo": "0018740",
+     "nome": "FORNECEDOR C LTDA",
+     "preco": 2.6948,
+     "quantidade": 10439.99,
+     "material": 28133.685051999997,
+     "frete": 5454.768217022352,
+     "frete_estimado": true,
+     "fator_fin": 1.0,
+     "prazo": -1,
+     "cpg": "28 DIAS",
+     "frete_tipo": "FOB",
+     "alertas": [
+      "prazo de entrega não informado",
+      "FOB: frete estimado em 19,4% do material (média das propostas CIF)"
+     ],
+     "total": 33588.45326902235,
+     "unitario_equalizado": 3.2172878775767364
+    }
+   ],
+   "alertas": [],
+   "desvio_ref": 0.14213474773546353,
+   "ultima_compra": {
+    "data": "2025-12-01T00:00:00",
+    "preco": 2.18,
+    "unidade": "UN",
+    "fornecedor": "FORNECEDOR ANTERIOR LTDA",
+    "coligada": 23,
+    "variacao": 0.1366972477064221
+   }
+  },
+  {
+   "idprd": "63708",
+   "codigo": "01.018.001.0439",
+   "descricao": "BLOCO CERÂMICO DE VEDAÇÃO - 09 X 19 X 19 CM",
+   "quantidade": 720.0,
+   "unidade": "UN",
+   "preco_ref": 1.6,
+   "propostas": [
+    {
+     "codcfo": "0000153",
+     "nome": "FORNECEDOR A LTDA",
+     "preco": 1.52,
+     "quantidade": 720.0,
+     "material": 1094.4,
+     "frete": 207.28934844087536,
+     "frete_estimado": false,
+     "fator_fin": 1.0,
+     "prazo": 5,
+     "cpg": "28 DIAS",
+     "frete_tipo": "CIF",
+     "alertas": [
+      "entrega em 01/12 depois da necessidade (26/11)"
+     ],
+     "total": 1301.6893484408754,
+     "unitario_equalizado": 1.807901872834549
+    },
+    {
+     "codcfo": "0018740",
+     "nome": "FORNECEDOR C LTDA",
+     "preco": 1.5274,
+     "quantidade": 720.0,
+     "material": 1099.728,
+     "frete": 213.2234483567275,
+     "frete_estimado": true,
+     "fator_fin": 1.0,
+     "prazo": -1,
+     "cpg": "28 DIAS",
+     "frete_tipo": "FOB",
+     "alertas": [
+      "prazo de entrega não informado",
+      "FOB: frete estimado em 19,4% do material (média das propostas CIF)"
+     ],
+     "total": 1312.9514483567275,
+     "unitario_equalizado": 1.8235436782732326
+    },
+    {
+     "codcfo": "0014170",
+     "nome": "FORNECEDOR B LTDA",
+     "preco": 1.753,
+     "quantidade": 720.0,
+     "material": 1262.1599999999999,
+     "frete": 250.36932297201813,
+     "frete_estimado": false,
+     "fator_fin": 1.0,
+     "prazo": -1,
+     "cpg": "30 DIAS",
+     "frete_tipo": "CIF",
+     "alertas": [
+      "prazo de entrega não informado"
+     ],
+     "total": 1512.529322972018,
+     "unitario_equalizado": 2.1007351707944695
+    }
+   ],
+   "alertas": [],
+   "desvio_ref": 0.12993867052159302,
+   "ultima_compra": {
+    "data": "2025-12-01T00:00:00",
+    "preco": 1.38,
+    "unidade": "UN",
+    "fornecedor": "FORNECEDOR ANTERIOR LTDA",
+    "coligada": 23,
+    "variacao": 0.10144927536231885
+   }
+  }
+ ],
+ "sugestao": {
+  "tipo": "por item",
+  "por_item": {
+   "01.018.001.0438": {
+    "codcfo": "0014170",
+    "nome": "FORNECEDOR B LTDA",
+    "preco": 2.478,
+    "quantidade": 10439.99,
+    "material": 25870.29522,
+    "frete": 5131.780677027981,
+    "frete_estimado": false,
+    "fator_fin": 1.0,
+    "prazo": -1,
+    "cpg": "30 DIAS",
+    "frete_tipo": "CIF",
+    "alertas": [
+     "prazo de entrega não informado"
+    ],
+    "total": 31002.075897027982,
+    "unitario_equalizado": 2.9695503441122053
+   },
+   "01.018.001.0439": {
+    "codcfo": "0000153",
+    "nome": "FORNECEDOR A LTDA",
+    "preco": 1.52,
+    "quantidade": 720.0,
+    "material": 1094.4,
+    "frete": 207.28934844087536,
+    "frete_estimado": false,
+    "fator_fin": 1.0,
+    "prazo": 5,
+    "cpg": "28 DIAS",
+    "frete_tipo": "CIF",
+    "alertas": [
+     "entrega em 01/12 depois da necessidade (26/11)"
+    ],
+    "total": 1301.6893484408754,
+    "unitario_equalizado": 1.807901872834549
+   }
+  },
+  "total": 32303.765245468858,
+  "ranking_unico": [
+   [
+    "0014170",
+    32514.60522
+   ],
+   [
+    "0000153",
+    32841.9346
+   ],
+   [
+    "0018740",
+    34901.404717379075
+   ]
+  ]
+ },
+ "comprador": {
+  "codigo": "0041",
+  "nome": "COMPRADOR TESTE",
+  "email": null
+ }
+}
