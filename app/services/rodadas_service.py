@@ -27,7 +27,7 @@ def _caixa_imap() -> CaixaImap:
         raise CaixaNaoConfiguradaError(str(e)) from e
 
 
-def executar_rdada(salvar: bool) -> ResultadoRodada:
+def executar_rodada(salvar: bool) -> ResultadoRodada:
     avisos: list[EmailMessage] = []
 
     def coletar(msg: EmailMessage) -> str:
