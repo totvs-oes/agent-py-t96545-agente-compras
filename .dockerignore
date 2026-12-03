@@ -1,0 +1,6 @@
+# Lista do que ENTRA na imagem: tudo o mais (.env, venv, caixa_teste, resultados_lote, testes) fica de fora
+*
+!requirements.txt
+!*.py
+!app/
+**/__pycache__

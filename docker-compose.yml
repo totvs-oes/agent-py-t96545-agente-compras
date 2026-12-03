@@ -1,0 +1,24 @@
+services:
+  leitor-pdf:
+    build: ${LEITOR_PDF_DIR:-../iben-leitor-pdf}
+    env_file: ${LEITOR_PDF_DIR:-../iben-leitor-pdf}/.env
+    # Sem "ports": o leitor de PDF não tem autenticação e só o agente fala com ele, pela rede interna
+    restart: unless-stopped
+
+  agente:
+    build: .
+    env_file: .env
+    environment:
+      PDF_EXTRACTOR_URL: http://leitor-pdf:8000
+      ESTADO_DIR: /dados/estado
+    ports:
+      - "127.0.0.1:8001:8001"
+    volumes:
+      - agente-dados:/dados
+    depends_on:
+      leitor-pdf:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  agente-dados:
