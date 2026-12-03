@@ -9,7 +9,7 @@ Base consolidada a partir das atas de discovery (11/08, 14/08, 19/08, 21/08 e 03
 
 ## Status atual (03/12/2026)
 - **Agente 1:** pronto, construído pelo Kaio. Rodou em homologação em 17/11 (exemplo: solicitação 8550 / Mov. 000001411 → cotação 2026.000401)
-- **Agente 2: foco atual. É a entrega do Jamil.** Protótipo em Python rodando de ponta a ponta em homologação, com API FastAPI e Docker (ver "Protótipo do Agente 2" e "API do Agente 2 e Docker" abaixo). Falta: acesso à caixa compras@ (IMAP pronto, nunca testado em caixa real), publicar a API e o leitor de PDF, criar as ferramentas no LYNN e a regra de urgência
+- **Agente 2: foco atual. É a entrega do Jamil.** Protótipo em Python rodando de ponta a ponta em homologação, com API FastAPI e Docker (ver "Protótipo do Agente 2" e "API do Agente 2 e Docker" abaixo). Falta: acesso à caixa compras@ (IMAP pronto, nunca testado em caixa real), publicar a API e o leitor de PDF, criar o Flow no LYNN (acesso já liberado) e a regra de urgência
 - **Agente 3:** na fila, sem previsão
 
 ## Identificação
@@ -135,15 +135,26 @@ Rotas (todas em `/api/v1` exigem o cabeçalho `X-API-Key` = `API_KEY`; `GET /` �
 - `GET /cotacoes/{cod}/situacao?coligada=` — fechou? (prazo vencido ou MIN_PROPOSTAS), quantas propostas, assinatura
 - `GET /cotacoes/{cod}/quadro?coligada=` — sugestão (global ou por item), alertas, texto, e-mail pronto, quadro completo em `detalhe`
 - `POST /emails/processamento` — multipart `arquivo` (.eml) + `salvar` (padrão false = simulação)
-- `POST /rodadas?salvar=` — ciclo completo pela caixa IMAP (o que o CRON do LYNN chama)
+- `POST /rodadas?salvar=` — inicia uma rodada **em segundo plano** (202 com `id`; 409 se houver outra; 503 sem `IMAP_*`)
+- `GET /rodadas/{id}` — `em andamento` | `concluida` (com resultado) | `falhou` (com erro; rodada órfã após reinício vira falhou)
+- `GET /avisos/pendentes?limite=` — fila de avisos das rodadas com `salvar=true`, `attachments` já no formato do Email Node; conta `sem_destinatario`
+- `POST /avisos/{id}/enviado` — confirma o envio e tira da fila (repetir não é erro)
 
-Decisões: avisos ao comprador **não são enviados pela API**; voltam em `avisos` (`para`, `assunto`, `corpo`, `pode_enviar`, `anexos` em base64) e o LYNN envia. Uma gravação no RM por vez e uma rodada por vez (409 se houver outra); por isso **1 worker**. Erros: 401, 403 (coligada fora de `AGENTE_COLIGADAS`), 404, 409, 413, 422 (inclui recusa do RM), 502 (RM/PDF/LLM/IMAP), 503 (sem `API_KEY` ou sem `IMAP_*`). Rotas síncronas (`def`) porque as chamadas bloqueiam. Variáveis da API: `API_KEY`, `ESTADO_DIR` (precisa ser persistente), `MAX_EMAIL_MB` (25).
+Decisões: avisos ao comprador **não são enviados pela API**. Em `quadro` e `emails/processamento` voltam na resposta (`para`, `assunto`, `corpo`, `pode_enviar`, `anexos` em base64). Nas rodadas com `salvar=true` cada aviso vai para a fila em disco **assim que é gerado**, antes de o e-mail ser marcado como processado; o LYNN busca, envia e confirma (entrega pelo menos uma vez: pode repetir, não perde). Rodada em segundo plano porque o nó de API do LYNN desiste em 30 s e um e-mail com PDF leva ~25 s. Uma gravação no RM por vez e uma rodada por vez; por isso **1 worker**. Erros: 401, 403 (coligada fora de `AGENTE_COLIGADAS`), 404, 409, 413, 422 (inclui recusa do RM), 502, 503 (sem `API_KEY` ou sem `IMAP_*`); falha durante a rodada aparece no `GET /rodadas/{id}`. Variáveis da API: `API_KEY`, `ESTADO_DIR` (precisa ser persistente: caixa, `rodadas/`, `fila/`), `MAX_EMAIL_MB` (25). Em homologação sem `NOTIFICAR_PARA`, os avisos caem em `sem_destinatario`. No `agente2.rodar()`, o estado é salvo antes de equalizar e a falha de uma cotação não derruba a rodada
 
-Testes: `python testes/teste_api.py` (22 offline, com RM/LLM falsos e IMAP simulado; fixture anonimizada em `testes/fixtures/quadro_402.json`) e `$env:TESTE_INTEGRACAO=1` (mais 3 contra a 402; precisa da API de PDF). Também `testes/teste_localizar_cotacao.py` e `testes/teste_caixa_imap.py`. Local: `fastapi dev .\app\main.py --port 8001` (a 8000 é do leitor de PDF).
+Testes: `python testes/teste_api.py` (28 offline, com RM/LLM falsos e IMAP simulado; fixture anonimizada em `testes/fixtures/quadro_402.json`) e `$env:TESTE_INTEGRACAO=1` (mais 3 contra a 402; precisa da API de PDF). Também `testes/teste_localizar_cotacao.py` e `testes/teste_caixa_imap.py`. Local: `fastapi dev .\app\main.py --port 8001` (a 8000 é do leitor de PDF).
 
 Docker: `docker compose up --build -d` no repositório do agente sobe `agente` (127.0.0.1:8001, volume `agente-dados` em `/dados`) e `leitor-pdf` (build de `../iben-leitor-pdf`, só na rede interna: **não tem autenticação** e usa o token do LLM do ambiente). Build testado pelo Jamil em 03/12. No `.env` o comentário vai na linha de cima: o Compose lê `VAR=   # comentário` como valor.
 
-Falta: publicar no "OCI" (provavelmente Oracle Cloud; confirmar) com HTTPS e segredos em cofre; criar as ferramentas no LYNN; confirmar se o `enviar_email` do LYNN aceita anexo. O card "Desenvolvimento da API no OCI" descreve um registro de status por fornecedor em cada cotação (0 aguardando, 1 recebido, 2 em negociação), que **não está implementado** (confirmar com quem criou; "em negociação" não foi achado no RM).
+Falta: publicar no "OCI" (provavelmente Oracle Cloud; confirmar) com HTTPS e segredos em cofre; criar o Flow no LYNN. O card "Desenvolvimento da API no OCI" descreve um registro de status por fornecedor em cada cotação (0 aguardando, 1 recebido, 2 em negociação), que **não está implementado** (confirmar com quem criou; "em negociação" não foi achado no RM).
+
+#### LYNN: o que se sabe da plataforma (respostas da documentação do LYNN, 03/12/2026; o Jamil já tem acesso)
+- Api client node (`api_client`) no Flow: **30 s de leitura + 5 s de conexão**; `error_policy` `stop_and_error` (padrão) ou `continue_on_error`; aceita cabeçalho com segredo e `multipart/form-data` (conteúdo com `{# @cast:bytes #}`)
+- Há Wait node (`seconds`) e For-Each node (`source_array`, `loop_variable_name`, `loop_flow`, `next_continue`); repetição "até terminar" não foi documentada
+- **Email Node** aceita `attachments` (`filename`, `content` base64, `content_type`); a Email Tool (chamada pelo LLM) não documenta anexo
+- Email Reader tool/node: só IMAP, com usuário e senha (a API já lê a caixa, não usamos)
+- Agendamento: CRON ou linguagem natural, com fuso; só para agente publicado; tem payload e lista de responsáveis
+- Flow desenhado (sem LLM decidindo), a cada disparo: (1) `GET /api/v1/avisos/pendentes?limite=10`; (2) For-Each: Email Node e depois `POST /api/v1/avisos/{id}/enviado`; (3) `POST /api/v1/rodadas?salvar=true`. Falta criar no LYNN (sem ativar o agendamento) e conferir o que o Email Node faz quando o envio falha. O LYNN não alcança o localhost: depende da publicação
 
 ### ✅ Caminho que FUNCIONA para gravar orçamento: SOAP wsDataServer (validado em 24/11/2026)
 Testado na cotação 2026.000401, fornecedor 0018740: preço 9,80 e prazo 7 gravados, DESVIO calculado pelo RM = 0,6411. Script de referência: `cotacao_test/rm_cotacao.py`; a versão usada pelo agente é o `rm_client.py`.
@@ -297,7 +308,7 @@ Só tem especificação funcional (v1.1). **Não há especificação técnica**,
   - licença de integração
   - Go Global/RDP, se necessário
   - caixa compras@ com IMAP/SMTP
-  - ambiente para publicar a API (OCI) e acesso ao LYNN
+  - ambiente para publicar a API (OCI)
 
 ## Plano de atuação do Jamil (proposto em 23/11/2026)
 - **Etapa 0 – Ambientação:**
@@ -321,7 +332,8 @@ Só tem especificação funcional (v1.1). **Não há especificação técnica**,
     - Falta: regra de urgência (origem indefinida), ajuste financeiro (taxa indefinida), quadro em HTML
   - Fase 4: portar para o LYNN no padrão do Agente 1 e homologar com a Fernanda e a Marina
     - ✅ 02/12: API FastAPI (`app/`) com testes; ✅ 03/12: Dockerfiles e docker-compose testados
-    - Falta: ambiente de publicação, ferramentas no LYNN, homologação com Suprimentos
+    - ✅ 03/12: rodadas em segundo plano e fila de avisos (o nó de API do LYNN desiste em 30 s)
+    - Falta: ambiente de publicação, Flow no LYNN, homologação com Suprimentos
 - **Etapa 3 – Agente 3:** fazer a reunião de validação, escrever a técnica e construir
 - **Etapa 4:** homologação com a IBEN, aceite (Wélliton), entrada em produção e acompanhamento pós-implantação
 - **Em paralelo:** acompanhar as pendências do cliente
