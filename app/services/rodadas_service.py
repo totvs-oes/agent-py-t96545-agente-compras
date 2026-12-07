@@ -10,6 +10,7 @@ import imaplib
 import logging
 import secrets
 import threading
+import base64
 import xml.etree.ElementTree as ET
 from contextlib import nullcontext
 from datetime import datetime
@@ -40,6 +41,21 @@ def _caixa_imap() -> CaixaImap:
         return CaixaImap(config.CAIXA_DIR)
     except (RuntimeError, ValueError) as e:  # IMAP_* faltando, ou IMAP_ACAO inválida
         raise CaixaNaoConfiguradaError(str(e)) from e
+
+
+def _enfileirar(id_aviso: str, id_rodada: str, aviso) -> None:
+    if not aviso.pode_enviar:
+        log.warning("Aviso sem destinatário válido (%s): fica na fila sem_destinatario", aviso.assunto)
+    # Já no formato que o Email Node do LYNN espera
+    anexos = [{"filename": a.nome, "content": a.conteudo_base64, "content_type": a.tipo} for a in aviso.anexos]
+    if not anexos:  # o Email Node tem um anexo fixo no Flow: todo aviso precisa levar um
+        anexos = [{"filename": "aviso.txt",
+                   "content": base64.b64encode(aviso.corpo.encode("utf-8")).decode("ascii"),
+                   "content_type": "text/plain"}]
+    armazenamento.enfileirar_aviso({
+        "id": id_aviso, "rodada": id_rodada, "criado_em": datetime.now().isoformat(timespec="seconds"),
+        "para": aviso.para, "assunto": aviso.assunto, "corpo": aviso.corpo, "attachments": anexos,
+    }, aviso.pode_enviar)
 
 
 def iniciar_rodada(salvar: bool) -> RodadaIniciada:
