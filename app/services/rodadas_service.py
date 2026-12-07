@@ -117,17 +117,6 @@ def _executar(rodada: dict, caixa: CaixaImap) -> None:
             liberar_rodada()
 
 
-def _enfileirar(id_aviso: str, id_rodada: str, aviso) -> None:
-    if not aviso.pode_enviar:
-        log.warning("Aviso sem destinatário válido (%s): fica na fila sem_destinatario", aviso.assunto)
-    armazenamento.enfileirar_aviso({
-        "id": id_aviso, "rodada": id_rodada, "criado_em": datetime.now().isoformat(timespec="seconds"),
-        "para": aviso.para, "assunto": aviso.assunto, "corpo": aviso.corpo,
-        "attachments": [{"filename": a.nome, "content": a.conteudo_base64, "content_type": a.tipo}
-                        for a in aviso.anexos],
-    }, aviso.pode_enviar)
-
-
 def _resultado(salvar: bool, bruto: dict, avisos: list) -> ResultadoRodada:
     return ResultadoRodada(
         salvou=salvar,
