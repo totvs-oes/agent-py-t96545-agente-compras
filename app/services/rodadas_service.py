@@ -53,8 +53,14 @@ def _enfileirar(id_aviso: str, id_rodada: str, aviso) -> None:
                    "content": base64.b64encode(aviso.corpo.encode("utf-8")).decode("ascii"),
                    "content_type": "text/plain"}]
     armazenamento.enfileirar_aviso({
-        "id": id_aviso, "rodada": id_rodada, "criado_em": datetime.now().isoformat(timespec="seconds"),
-        "para": aviso.para, "assunto": aviso.assunto, "corpo": aviso.corpo, "attachments": anexos,
+        "id": id_aviso, 
+        "rodada": id_rodada, 
+        "criado_em": datetime.now().isoformat(timespec="seconds"),
+        "para": aviso.para, 
+        "assunto": aviso.assunto, 
+        "corpo": aviso.corpo,
+        "corpo_html": aviso.corpo_html,
+        "attachments": anexos,
     }, aviso.pode_enviar)
 
 

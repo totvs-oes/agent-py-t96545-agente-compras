@@ -23,6 +23,7 @@ class AvisoEmail(BaseModel):
     para: str
     assunto: str
     corpo: str
+    corpo_html: str = ""
     pode_enviar: bool = Field(description="False quando não há destinatário válido (comprador sem e-mail no RM e sem NOTIFICAR_PARA): o LYNN não deve enviar")
     anexos: list[AnexoEmail] = Field(default_factory=list, description="Ex.: a proposta original em PDF")
 

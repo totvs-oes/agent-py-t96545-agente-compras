@@ -15,6 +15,7 @@ class AvisoPendente(BaseModel):
     para: str
     assunto: str
     corpo: str
+    corpo_html: str = ""
     attachments: list[AnexoEmailNode]
 
 

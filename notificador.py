@@ -7,6 +7,8 @@ from datetime import datetime
 from email.message import EmailMessage
 from pathlib import Path
 
+from quadro_html import html_quadro
+
 log = logging.getLogger(__name__)
 
 _REMETENTE = os.environ.get("NOTIFICAR_DE", "agente-compras@iben.eng.br")
@@ -155,6 +157,8 @@ def aviso_quadro(quadro: dict, texto: str) -> EmailMessage:
     msg["From"] = _REMETENTE
     msg["To"] = _destinatario(comprador)
     msg.set_content(corpo)
+    # Quem não mostra HTML continua lendo o texto acima
+    msg.add_alternative(html_quadro(quadro, saudacao), subtype="html")
     return msg
 
 
