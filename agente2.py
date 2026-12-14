@@ -9,26 +9,33 @@ import hashlib
 import json
 import logging
 import re
+import os
 import shutil
 import tempfile
-from datetime import datetime
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
 from email.utils import parseaddr, parsedate_to_datetime
 from pathlib import Path
 
+import requests
 from dotenv import load_dotenv
+from openai import OpenAIError
 
 from extrator import extrair_proposta_texto
 from caixa_imap import CaixaImap, uid_do_arquivo
 from equalizador import MIN_PROPOSTAS, equalizar, texto_quadro
 from notificador import _REMETENTE, _destinatario, aviso_quadro, enviar
 from registrador import registrar
-from rm_client import RmClient
+from rm_client import RmClient, RmRecusouGravacao
 
 load_dotenv()
 log = logging.getLogger("agente2")
+
+TENTATIVAS_ANTES_DE_AVISAR = int(os.environ.get("TENTATIVAS_ANTES_DE_AVISAR") or 3)
+MAX_HORAS_TENTATIVA = float(os.environ.get("MAX_HORAS_TENTATIVA") or 24)
 
 
 def _ler_email(caminho: Path) -> EmailMessage:
@@ -163,6 +170,49 @@ def situacao_cotacao(rm: RmClient, codcotacao: str) -> dict:
             "fechada": prazo_vencido or len(cotados) >= MIN_PROPOSTAS, "assinatura": assinatura}
 
 
+def _passageira(erro: Exception) -> bool:
+    """Falha de ambiente (RM, API de PDF, LLM, rede, licença), que pode sumir sozinha. As demais (e-mail ou
+    dado que o agente não entende, gravação recusada por regra do RM) dariam o mesmo erro de novo."""
+    if isinstance(erro, RmRecusouGravacao):
+        return False
+    # ET.ParseError: com o RM fora do ar, o servidor devolve uma página de erro no lugar do XML
+    return isinstance(erro, (RuntimeError, OSError, requests.RequestException, OpenAIError, ET.ParseError))
+
+
+def _aviso_falha(assunto: str, remetente: str, erro: Exception, *, desistiu: bool) -> EmailMessage:
+    msg = EmailMessage()
+    titulo = "E-mail não processado" if desistiu else "Falha ao processar e-mail, ainda tentando"
+    msg["Subject"] = f"[Agente de Compras] {titulo}: {assunto or '(sem assunto)'}"
+    msg["From"] = _REMETENTE
+    msg["To"] = _destinatario({})
+    situacao = ("O agente de compras não conseguiu processar um e-mail e não vai tentar de novo." if desistiu else
+                "O agente de compras ainda não conseguiu processar um e-mail. Ele continua tentando a cada rodada.")
+    acao = ("abra o e-mail na caixa compras@ e lance os valores na cotação." if desistiu else
+            "nada por enquanto. Se a cotação for urgente, abra o e-mail na caixa compras@ e lance à mão.")
+    msg.set_content(
+        f"Olá,\n\n{situacao}\n\nAssunto: {assunto or '(sem assunto)'}\nDe: {remetente or '(desconhecido)'}\n"
+        f"Erro: {' '.join(str(erro).split())[:300]}\n\nO que fazer: {acao}\n\n"
+        "— Agente de Compras IBEN (mensagem automática)")
+    return msg
+
+
+def _tratar_falha(falha: dict, erro: Exception, assunto: str, remetente: str, *, notificar: bool,
+                  enviar_aviso) -> bool:
+    """Atualiza a contagem de falhas do e-mail. Devolve True quando é hora de desistir dele."""
+    falha.setdefault("desde", datetime.now().isoformat(timespec="seconds"))
+    falha["tentativas"] = falha.get("tentativas", 0) + 1
+    idade = datetime.now() - datetime.fromisoformat(falha["desde"])
+    desistir = not _passageira(erro) or idade >= timedelta(hours=MAX_HORAS_TENTATIVA)
+    avisar = desistir or (falha["tentativas"] >= TENTATIVAS_ANTES_DE_AVISAR and not falha.get("avisado"))
+    if avisar and notificar:
+        try:
+            enviar_aviso(_aviso_falha(assunto, remetente, erro, desistiu=desistir))
+            falha["avisado"] = True
+        except Exception:  # o servidor de envio também pode estar fora: tenta avisar na próxima
+            log.exception("Não foi possível avisar sobre a falha no e-mail %r", assunto)
+    return desistir
+
+
 def rodar(caixa: Path, *, salvar: bool, notificar: bool, imap: CaixaImap | None = None,
           enviar_aviso=enviar) -> dict:
     """Processa os .eml da pasta. Com imap, antes baixa os e-mails novos do servidor para a pasta e,
@@ -173,6 +223,7 @@ def rodar(caixa: Path, *, salvar: bool, notificar: bool, imap: CaixaImap | None 
     arq_estado = caixa / "estado.json"
     estado = json.loads(arq_estado.read_text(encoding="utf-8")) if arq_estado.exists() else {}
     estado.setdefault("cotacoes", {})
+    estado.setdefault("falhas", {})
 
     emails = sorted(caixa.glob("*.eml"))
     log.info("Caixa %s: %d e-mail(s) | %s", caixa, len(emails), "GRAVANDO no RM" if salvar else "simulação")
@@ -181,12 +232,24 @@ def rodar(caixa: Path, *, salvar: bool, notificar: bool, imap: CaixaImap | None 
         try:
             res = processar_email(caminho, salvar=salvar, notificar=notificar, enviar_aviso=enviar_aviso)
             destino = "processados"
+            estado["falhas"].pop(caminho.name, None)
         except Exception as e:
             log.exception("Falha ao processar %s", caminho.name)
-            res = {"email": caminho.name, "situacao": f"erro: {e}", "propostas": []}
-            destino = "com_erro"
+            msg = _ler_email(caminho)
+            assunto = str(msg.get("Subject", ""))
+            remetente = parseaddr(str(msg.get("From", "")))[1]
+            res = {"email": caminho.name, "assunto": assunto, "remetente": remetente, "propostas": []}
+            destino, nota = None, ""
+            if salvar:  # simulação não conta tentativas nem avisa: o e-mail fica onde está
+                falha = estado["falhas"].setdefault(caminho.name, {})
+                if _tratar_falha(falha, e, assunto, remetente, notificar=notificar, enviar_aviso=enviar_aviso):
+                    destino = "com_erro"
+                    del estado["falhas"][caminho.name]
+                else:
+                    nota = " (fica para a próxima rodada)"
+            res["situacao"] = f"erro{nota}: {e}"
         resultados.append(res)
-        if salvar:
+        if salvar and destino:
             (caixa / destino).mkdir(exist_ok=True)
             shutil.move(str(caminho), caixa / destino / caminho.name)
             if imap and uid_do_arquivo(caminho):

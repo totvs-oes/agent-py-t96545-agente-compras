@@ -129,6 +129,7 @@ avisos/
 # Caixa local do agente2.py (e-mails de fornecedores, processados e estado.json)
 caixa/
 caixa_teste/
+caixa_gmail/
 
 # Resultados da avaliação em lote (testes/avaliar_lote.py): trazem preços reais de fornecedores
 resultados_lote/
