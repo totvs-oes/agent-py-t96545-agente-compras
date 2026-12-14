@@ -54,7 +54,7 @@ from rm_client import RmRecusouGravacao  # noqa: E402
 from testes.teste_caixa_imap import ImapFalso  # noqa: E402
 
 logging.disable(logging.CRITICAL)  # os erros esperados (log.exception nos serviços) só sujariam a saída
-
+os.environ.pop("NOTIFICAR_PARA", None)  # os imports acima recarregam o .env
 # raise_server_exceptions=False: um erro não tratado vira resposta 500 e o teste mostra o corpo
 c = TestClient(app, raise_server_exceptions=False)
 H = {"X-API-Key": "chave-de-teste"}
