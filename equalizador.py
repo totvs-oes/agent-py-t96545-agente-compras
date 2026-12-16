@@ -13,6 +13,7 @@ FAIXA_DESVIO = float(os.environ.get("FAIXA_DESVIO", "0.20"))   # faixa oficial (
 TAXA_MENSAL = float(os.environ.get("TAXA_MENSAL", "0"))       # ajuste financeiro desligado até o time definir
 PRAZO_PAGTO_PADRAO = int(os.environ.get("PRAZO_PAGTO_PADRAO", "28"))
 MIN_PROPOSTAS = int(os.environ.get("MIN_PROPOSTAS", "3"))
+PRAZO_PAGTO_MINIMO = int(os.environ.get("PRAZO_PAGTO_MINIMO", "15"))  # informado pelo cliente em 16/12
 _FRETE = {"1": "CIF", "2": "FOB", "9": "Sem frete"}
 
 
@@ -26,6 +27,14 @@ def _f(valor, padrao=0.0) -> float:
 def _dias_pagamento(nome_cpg: str) -> int | None:
     dias = dias_do_nome(nome_cpg or "")
     return round(sum(dias) / len(dias)) if dias else None
+
+
+def _alerta_pagamento(nome_cpg: str) -> str | None:
+    """Vale a primeira parcela: entrada ou à vista contam como 0 dias. Condição sem dias no nome não alerta."""
+    dias = dias_do_nome(nome_cpg or "")
+    if not dias or min(dias) >= PRAZO_PAGTO_MINIMO:
+        return None
+    return f"pagamento ({nome_cpg.strip()}) abaixo do mínimo de {PRAZO_PAGTO_MINIMO} dias"
 
 
 def _fator_financeiro(dias: int | None) -> float:
@@ -79,6 +88,7 @@ def montar_quadro(doc, historico: dict[str, list[dict]] | None = None) -> dict:
             "nome": o.findtext("NOMEFANTASIA") or cfo,
             "cpg": o.findtext("NOMECPG") or o.findtext("CODCPG"),
             "dias_pagto": _dias_pagamento(o.findtext("NOMECPG")),
+            "alerta_pagto": _alerta_pagamento(o.findtext("NOMECPG")),
             "frete_tipo": _FRETE.get(o.findtext("FRETECIFOUFOB"), o.findtext("FRETECIFOUFOB")),
             "frete_valor": _f(o.findtext("VALORFRETE")),
             "prazo": int(_f(o.findtext("VALPRAZOENTREGA"), -1)),
@@ -122,6 +132,8 @@ def montar_quadro(doc, historico: dict[str, list[dict]] | None = None) -> dict:
         frete = forn["frete_valor"] * material / material_por_cfo[cfo] if material_por_cfo.get(cfo) else 0
         prazo = prazo if prazo >= 0 else forn["prazo"]
         alertas = []
+        if forn.get("alerta_pagto"):
+            alertas.append(forn["alerta_pagto"])
         if qtd_orc and qtd and abs(qtd_orc - qtd) / qtd > 0.10:
             alertas.append(f"quantidade orçada no RM ({_br(qtd_orc)}) diferente da pedida ({_br(qtd)}); "
                            "comparado pela pedida")
