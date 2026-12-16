@@ -7,6 +7,8 @@ from difflib import SequenceMatcher
 from rm_client import RmClient
 
 _COTACAO_RE = re.compile(r"\b20\d{2}\.\d{6}\b")
+# "Coligada 42", "Coligada: 42", "Coligada nº 42", como vai no assunto do pedido de orçamento
+_COLIGADA_RE = re.compile(r"\bcoligada\s*(?:n[º°o]\.?\s*)?[:#-]?\s*(\d{1,3})\b", re.IGNORECASE)
 _EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _TELEFONE_RE = re.compile(r"\(?\d{2}\)?[\s.-]*9?[\s.]*\d{4}[\s.-]?\d{4}")
 
@@ -42,6 +44,12 @@ def coligadas_permitidas() -> set[int]:
     return {int(c) for c in os.environ.get("AGENTE_COLIGADAS", "").replace(";", ",").split(",") if c.strip()}
 
 
+def coligada_do_assunto(assunto: str) -> int | None:
+    """Coligada citada no assunto. None se não houver, ou se houver mais de uma diferente."""
+    citadas = {int(c) for c in _COLIGADA_RE.findall(assunto or "")}
+    return citadas.pop() if len(citadas) == 1 else None
+
+
 def _numeros_citados(*, assunto: str, corpo: str, nome_arquivo: str, texto_pdf: str) -> list[tuple[str, str]]:
     numeros: list[tuple[str, str]] = []
     for fonte, texto in (("assunto", assunto), ("corpo", corpo), ("arquivo", nome_arquivo), ("pdf", texto_pdf)):
@@ -56,9 +64,9 @@ def localizar_cotacao(rm: RmClient, *, codcotacao: str | None = None, codfornece
                       proposta: dict | None = None, remetente: str = "", coligada: int | None = None) -> dict:
     """Acha a cotação (número + coligada) e o fornecedor da proposta.
 
-    O número da cotação recomeça em cada coligada, então ele sozinho não basta: o número é procurado
-    em todas as coligadas (ou só nas de AGENTE_COLIGADAS), as encerradas são descartadas e o desempate
-    é pelo fornecedor, que precisa estar entre os convidados. Sobrando mais de uma, nada é escolhido.
+    O número da cotação recomeça em cada coligada, então ele sozinho não basta. Se a coligada vier
+    informada ou citada no assunto, só ela é considerada. Sem isso, o número é procurado em todas as
+    coligadas (ou só nas de AGENTE_COLIGADAS), as encerradas são descartadas e o desempate é pelo fornecedor, que precisa estar entre os convidados. Sobrando mais de uma, nada é escolhido.
 
     Retorno: {"codcotacao", "coligada", "doc", "rm" (cliente na coligada certa), "fornecedor" (resultado
     de identificar_fornecedor, ou None quando informado), "motivo", "candidatas"}. Sem cotação definida,
@@ -72,14 +80,17 @@ def localizar_cotacao(rm: RmClient, *, codcotacao: str | None = None, codfornece
 
     permitidas = coligadas_permitidas()
 
-    if coligada is not None:  # coligada informada: só ela (e ainda respeitando AGENTE_COLIGADAS)
-        permitidas = {coligada} & permitidas if permitidas else {coligada}
+    origem = "informada"
+    if coligada is None:
+        coligada, origem = coligada_do_assunto(assunto), "citada no assunto"
 
     abertas, descartes = [], []
     for numero, fonte in numeros:
         for c in rm.cotacoes_por_codigo(numero):
             if permitidas and c["coligada"] not in permitidas:
                 descartes.append(f"{numero} na coligada {c['coligada']} (fora de AGENTE_COLIGADAS)")
+            elif coligada is not None and c["coligada"] != coligada:
+                descartes.append(f"{numero} na coligada {c['coligada']} (a coligada {origem} é a {coligada})")
             elif c["status"] == "6":
                 descartes.append(f"{numero} na coligada {c['coligada']} (encerrada)")
             else:
@@ -122,6 +133,8 @@ def localizar_cotacao(rm: RmClient, *, codcotacao: str | None = None, codfornece
                         f"cotações abertas com esse número: {', '.join(resumo)})"}
     motivo = f"encontrada no {escolhida['fonte']}, coligada {escolhida['coligada']}"
 
+    if coligada is not None:
+        motivo += f" (coligada {origem})"
     if len(candidatas) > 1:
         motivo += f" (desempate pelo fornecedor entre {len(candidatas)} coligadas)"
 

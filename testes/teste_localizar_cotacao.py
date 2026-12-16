@@ -113,6 +113,35 @@ def teste_coligada_informada():
     assert r["coligada"] == 26
 
 
+def _com_assunto(rm, texto, f=PALMA):
+    return localizar_cotacao(rm, assunto=f"RE: Pedido de Orçamento nº 2026.000401 - {texto}", proposta=_proposta(f))
+
+
+def teste_coligada_no_assunto_desempata():
+    rm = RmFalso({("2026.000401", 26): ("1", [PALMA]), ("2026.000401", 42): ("1", [PALMA])})
+    for texto in ("Coligada 42 - IZZI RESIDENCE", "COLIGADA: 42", "Coligada nº 42"):
+        r = _com_assunto(rm, texto)
+        assert r["coligada"] == 42 and "citada no assunto" in r["motivo"], texto
+    assert ("2026.000401", 26) not in rm.lidas
+
+
+def teste_coligada_do_assunto_sem_a_cotacao_nao_usa_outra():
+    rm = RmFalso({("2026.000401", 42): ("1", [PALMA])})
+    r = _com_assunto(rm, "Coligada 26")
+    assert r["codcotacao"] is None and "citada no assunto é a 26" in r["erro"] and not rm.lidas
+
+
+def teste_coligada_do_assunto_nao_fura_agente_coligadas():
+    rm = RmFalso({("2026.000401", 26): ("1", [PALMA]), ("2026.000401", 42): ("1", [PALMA])})
+    os.environ["AGENTE_COLIGADAS"] = "42"
+    try:
+        r = _com_assunto(rm, "Coligada 26")
+        informada = _localizar(rm, coligada=26)
+    finally:
+        os.environ.pop("AGENTE_COLIGADAS")
+    assert r["codcotacao"] is None and informada["codcotacao"] is None and not rm.lidas
+
+
 def teste_sem_numero():
     r = localizar_cotacao(RmFalso({}), assunto="Orçamento blocos", proposta=_proposta(PALMA))
     assert r["codcotacao"] is None and "não encontrado" in r["erro"]
