@@ -288,7 +288,8 @@ def ambiente_de_rodada(mensagens=None, **kw_imap):
     """ESTADO_DIR temporário e IMAP simulado."""
     with tempfile.TemporaryDirectory() as tmp, \
             mock.patch.object(config, "ESTADO_DIR", Path(tmp)), \
-            mock.patch.object(config, "CAIXA_DIR", Path(tmp) / "caixa"):
+            mock.patch.object(config, "CAIXA_DIR", Path(tmp) / "caixa"), \
+            mock.patch.object(agente2, "pendencias", return_value=[]):
         falso, caixa = _imap_falso(mensagens or {}, config.CAIXA_DIR, **kw_imap)
         with mock.patch.object(rodadas_service, "_caixa_imap", lambda: caixa):
             try:

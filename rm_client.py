@@ -138,6 +138,15 @@ class RmClient:
                  "data": (t.findtext("DATCOTACAO") or "")[:10], "descricao": (t.findtext("DESCRICAO") or "").strip()}
                 for t in ET.fromstring(xml).findall("TCCOTACAO")]
 
+    def cotacoes_desde(self, data) -> list[dict]:
+        """Cabeçalhos das cotações criadas a partir da data, em qualquer coligada."""
+        xml = self._soap("ReadView", "CmpCotacaoData", filtro=f"TCCOTACAO.DATCOTACAO>='{data:%Y%m%d}'")
+        if not xml:
+            return []
+        return [{"codcotacao": t.findtext("CODCOTACAO"), "coligada": int(t.findtext("CODCOLIGADA")),
+                 "status": t.findtext("STSCOTACAO"), "data": (t.findtext("DATCOTACAO") or "")[:10]}
+                for t in ET.fromstring(xml).findall("TCCOTACAO")]
+
     def ler_cotacao(self, codcotacao: str) -> ET.Element:
         """Lê a cotação do RM e retorna o XML como ElementTree (sem os blocos de imagem)"""
         xml = self._soap(

@@ -3,7 +3,7 @@ import logging
 import mimetypes
 import os
 import smtplib
-from datetime import datetime
+from datetime import date, datetime
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -159,6 +159,29 @@ def aviso_quadro(quadro: dict, texto: str) -> EmailMessage:
     msg.set_content(corpo)
     # Quem não mostra HTML continua lendo o texto acima
     msg.add_alternative(html_quadro(quadro, saudacao), subtype="html")
+    return msg
+
+
+def aviso_sem_resposta(pendencia: dict) -> EmailMessage:
+    """E-mail ao comprador com os fornecedores convidados que ainda não responderam a cotação."""
+    comprador = pendencia.get("comprador") or {}
+    saudacao = f"Olá, {comprador['nome'].split()[0].title()}," if comprador.get("nome") else "Olá,"
+    cot, faltam = pendencia["codcotacao"], pendencia["faltam"]
+    limite = f" O prazo de resposta vai até {date.fromisoformat(pendencia['limite']):%d/%m/%Y}." if pendencia.get("limite") else ""
+    linhas = [saudacao, "",
+              f"A cotação {cot} (coligada {pendencia['coligada']}), de {pendencia['envio']:%d/%m/%Y}, ainda não teve "
+              f"resposta de {len(faltam)} dos {pendencia['convidados']} fornecedor(es) convidado(s).{limite}", ""]
+    for f in faltam:
+        contato = " | ".join(x for x in (f.get("email"), f.get("telefone")) if x)
+        linhas.append(f"  - {f['codcfo']} {f.get('nome') or ''}{f' ({contato})' if contato else ''}")
+    linhas += ["", "O que fazer: se precisar da proposta, entre em contato com o fornecedor e peça a resposta. "
+                   "Este aviso é enviado uma vez por cotação.", "",
+               "— Agente de Compras IBEN (mensagem automática)"]
+    msg = EmailMessage()
+    msg["Subject"] = f"[Agente de Compras] Cotação {cot}: {len(faltam)} fornecedor(es) sem resposta"
+    msg["From"] = _REMETENTE
+    msg["To"] = _destinatario(comprador)
+    msg.set_content("\n".join(linhas))
     return msg
 
 

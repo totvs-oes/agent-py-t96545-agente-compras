@@ -27,9 +27,10 @@ from openai import OpenAIError
 from extrator import extrair_proposta_texto
 from caixa_imap import CaixaImap, uid_do_arquivo
 from equalizador import MIN_PROPOSTAS, equalizar, texto_quadro
-from notificador import _REMETENTE, _destinatario, aviso_quadro, enviar
+from notificador import _REMETENTE, _destinatario, aviso_quadro, aviso_sem_resposta, enviar
 from registrador import registrar
 from rm_client import RmClient, RmRecusouGravacao
+from sem_resposta import pendencias
 
 load_dotenv()
 log = logging.getLogger("agente2")
@@ -228,6 +229,7 @@ def rodar(caixa: Path, *, salvar: bool, notificar: bool, imap: CaixaImap | None 
     emails = sorted(caixa.glob("*.eml"))
     log.info("Caixa %s: %d e-mail(s) | %s", caixa, len(emails), "GRAVANDO no RM" if salvar else "simulação")
     resultados = []
+    respondidas: dict[str, set[str]] = {}
     for caminho in emails:
         try:
             res = processar_email(caminho, salvar=salvar, notificar=notificar, enviar_aviso=enviar_aviso)
@@ -260,7 +262,11 @@ def rodar(caixa: Path, *, salvar: bool, notificar: bool, imap: CaixaImap | None 
         for p in res["propostas"]:
             if p["codcotacao"]:
                 # O número da cotação se repete entre coligadas: a chave do estado leva as duas coisas
-                estado["cotacoes"].setdefault(f"{p['codcotacao']};{p['coligada']}", {})
+                chave = f"{p['codcotacao']};{p['coligada']}"
+                info = estado["cotacoes"].setdefault(chave, {})
+                if p["codfornecedor"]:  # respondeu, mesmo que nada tenha sido gravado no RM
+                    info["responderam"] = sorted({*info.get("responderam", []), p["codfornecedor"]})
+                    respondidas[chave] = set(info["responderam"])
 
     def gravar_estado() -> None:
         if salvar:
@@ -307,8 +313,26 @@ def rodar(caixa: Path, *, salvar: bool, notificar: bool, imap: CaixaImap | None 
             info["assinatura_quadro"] = sit["assinatura"]
             info["quadro_enviado_em"] = datetime.now().isoformat(timespec="seconds")
 
+    sem_resposta = []
+    # E-mail que falhou pode ser justamente a resposta: sem lê-lo, o aviso acusaria quem já respondeu
+    if estado["falhas"] or any(r["situacao"].startswith("erro") for r in resultados):
+        log.warning("Há e-mail não processado: a verificação de fornecedores sem resposta fica para depois")
+    else:
+        avisadas = estado.setdefault("sem_resposta", {})
+        conhecidas = {c: set(i.get("responderam", [])) for c, i in estado["cotacoes"].items()} | respondidas
+        try:
+            for pend in pendencias(rm_base, conhecidas, avisadas):
+                envio = enviar_aviso(aviso_sem_resposta(pend)) if notificar else None
+                sem_resposta.append({"codcotacao": pend["codcotacao"], "coligada": pend["coligada"],
+                                     "fornecedores": [f["codcfo"] for f in pend["faltam"]], "aviso": envio})
+                if salvar and notificar:
+                    avisadas[pend["chave"]] = datetime.now().isoformat(timespec="seconds")
+                    gravar_estado()
+        except Exception:
+            log.exception("Falha ao verificar fornecedores sem resposta; tenta de novo na próxima rodada")
+
     gravar_estado()
-    return {"emails": resultados, "quadros": quadros}
+    return {"emails": resultados, "quadros": quadros, "sem_resposta": sem_resposta}
 
 
 def _texto_anexo(anexo: dict | None) -> str:
@@ -334,6 +358,9 @@ def _resumo(execucao: dict) -> str:
         linhas += ["", f"Cotação {q['codcotacao']} (coligada {q['coligada']}) fechada ({q['motivo']}):", q["texto"]]
     if not execucao["quadros"]:
         linhas += ["", "Nenhuma cotação fechou nesta execução."]
+    for s in execucao.get("sem_resposta", []):
+        linhas.append(f"Cotação {s['codcotacao']} (coligada {s['coligada']}): sem resposta de "
+                      f"{', '.join(s['fornecedores'])}")
     return "\n".join(linhas)
 
 

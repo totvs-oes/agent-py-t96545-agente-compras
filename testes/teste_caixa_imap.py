@@ -147,6 +147,7 @@ def teste_rodar_em_simulacao_nao_toca_o_servidor():
     falso = ImapFalso({"20": _eml("Dúvida sobre entrega")}, )
     with tempfile.TemporaryDirectory() as d, _caixa(Path(d), falso, acao="mover") as cx:
         agente2.RmClient = lambda *_a, **_k: None  # sem cotações no estado: o RM não é consultado
+        agente2.pendencias = lambda *_a: []  # fornecedores sem resposta: testado em teste_sem_resposta.py
         res = agente2.rodar(Path(d), salvar=False, notificar=False, imap=cx)
         assert [e["email"] for e in res["emails"]] == ["imap_20.eml"]
         assert res["emails"][0]["situacao"] == "sem proposta"
