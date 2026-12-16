@@ -29,6 +29,7 @@ from caixa_imap import CaixaImap, uid_do_arquivo
 from equalizador import MIN_PROPOSTAS, equalizar, texto_quadro
 from notificador import _REMETENTE, _destinatario, aviso_quadro, aviso_sem_resposta, enviar
 from registrador import registrar
+from revisao_fornecedor import tratar_incompletas
 from rm_client import RmClient, RmRecusouGravacao
 from sem_resposta import pendencias
 
@@ -122,7 +123,9 @@ def processar_email(caminho: Path, *, salvar: bool, notificar: bool, enviar_avis
     assunto = str(msg.get("Subject", ""))
     remetente = parseaddr(str(msg.get("From", "")))[1]
     corpo = _corpo(msg)
-    saida = {"email": caminho.name, "assunto": assunto, "remetente": remetente, "propostas": []}
+    saida = {"email": caminho.name, "assunto": assunto, "remetente": remetente, "propostas": [],
+             # resposta automática (férias, devolução) não recebe pedido de revisão
+             "automatico": str(msg.get("Auto-Submitted", "no")).lower() != "no", "texto": _sem_citacao(corpo)}
 
     with tempfile.TemporaryDirectory() as tmp:
         pdfs = _pdfs(msg, Path(tmp))
@@ -145,6 +148,7 @@ def processar_email(caminho: Path, *, salvar: bool, notificar: bool, enviar_avis
                 "fornecedor": r.get("fornecedor_nome"), "aprovados": len(r.get("aprovados") or []),
                 "pendentes": len(r.get("pendentes") or []), "erro": r.get("erro"), "gravado": bool(r.get("chave_rm")),
                 "aviso": r.get("aviso"), "anexo": r.get("anexo"), "alteracoes": len(r.get("mudancas") or []),
+                "proposta": r.get("proposta"), "comprador": r.get("comprador"),
             })
     saida["situacao"] = ("com pendência" if any(p["erro"] or p["pendentes"] for p in saida["propostas"])
                          else "registrado")
@@ -250,6 +254,9 @@ def rodar(caixa: Path, *, salvar: bool, notificar: bool, imap: CaixaImap | None 
                 else:
                     nota = " (fica para a próxima rodada)"
             res["situacao"] = f"erro{nota}: {e}"
+        if notificar and destino == "processados":
+            tratar_incompletas(res, res.get("texto", ""), estado["cotacoes"], salvar=salvar,
+                               enviar_aviso=enviar_aviso)
         resultados.append(res)
         if salvar and destino:
             (caixa / destino).mkdir(exist_ok=True)
@@ -347,6 +354,9 @@ def _resumo(execucao: dict) -> str:
     linhas = ["", "=" * 80, "RESUMO DA EXECUÇÃO", "=" * 80]
     for e in execucao["emails"]:
         linhas.append(f"{e['email']}: {e['situacao']}  ({e.get('assunto', '')[:60]})")
+        for i in e.get("incompletas", []):
+            linhas.append(f"    proposta incompleta ({i['codfornecedor']}): falta {'; '.join(i['faltando'])}"
+                          f"{' — revisão pedida ao fornecedor' if i['revisao_pedida'] else ''}")
         for p in e["propostas"]:
             if p["erro"]:
                 linhas.append(f"    {p['arquivo']}: NÃO REGISTRADO — {p['erro']}")

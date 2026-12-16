@@ -281,6 +281,7 @@ def registrar(
                  forn["motivo"])
 
     contexto["codfornecedor"] = codfornecedor
+    contexto["proposta"] = proposta  # o agente2 confere se veio completa
     contexto["fornecedor_nome"] = next((f["nome"] for f in rm.fornecedores_cotacao(doc)
                                         if f["codcfo"] == codfornecedor), None)
     contexto["codcolcfo"] = int(next((o.findtext("CODCOLCFO") for o in doc.findall("TCORCAMENTO")
