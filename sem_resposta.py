@@ -11,7 +11,7 @@ from identificador import coligadas_permitidas
 log = logging.getLogger("agente2")
 
 DIAS = int(os.environ.get("SEM_RESPOSTA_DIAS") or 3)
-UTEIS = (os.environ.get("SEM_RESPOSTA_UTEIS") or "").strip().lower() in ("1", "true", "sim")
+UTEIS = (os.environ.get("SEM_RESPOSTA_UTEIS") or "1").strip().lower() in ("1", "true", "sim")
 # Cotações mais antigas que isso ficam de fora: evita uma enxurrada de avisos sobre processos parados
 JANELA_DIAS = int(os.environ.get("SEM_RESPOSTA_JANELA_DIAS") or 15)
 

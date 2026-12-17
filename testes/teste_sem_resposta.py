@@ -20,7 +20,8 @@ from rm_client import RmClient  # noqa: E402
 
 logging.disable(logging.CRITICAL)
 HOJE = date.today()
-ENVIO = HOJE - timedelta(days=sem_resposta.DIAS)
+# O envio mais recente que já pode ser cobrado hoje, qualquer que seja o dia da semana em que o teste rodar
+ENVIO = next(d for d in (HOJE - timedelta(days=n) for n in range(30)) if sem_resposta.data_de_cobranca(d) <= HOJE)
 
 
 class RmFalso:
