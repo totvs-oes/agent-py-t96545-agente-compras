@@ -1,0 +1,39 @@
+services:
+  agente:
+    build: .
+    environment:
+      # Obrigatórias
+      API_KEY: ${API_KEY:?}
+      RM_URL: ${RM_URL:?}
+      RM_USER: ${RM_USER:?}
+      RM_PASS: ${RM_PASS:?}
+      TOKEN_API_LLM: ${TOKEN_API_LLM:?}
+      LLM_BASE_API_URL: ${LLM_BASE_API_URL:?}
+      PDF_EXTRACTOR_URL: ${PDF_EXTRACTOR_URL:?}
+      AGENTE_COLIGADAS: ${AGENTE_COLIGADAS:?}
+      # Caixa de e-mail: sem IMAP_HOST/IMAP_USER/IMAP_PASS a rota de rodadas responde 503
+      IMAP_HOST: ${IMAP_HOST:-}
+      IMAP_PORT: ${IMAP_PORT:-993}
+      IMAP_USER: ${IMAP_USER:-}
+      IMAP_PASS: ${IMAP_PASS:-}
+      IMAP_OAUTH_TOKEN: ${IMAP_OAUTH_TOKEN:-}
+      IMAP_PASTA: ${IMAP_PASTA:-INBOX}
+      IMAP_ACAO: ${IMAP_ACAO:-nada}
+      IMAP_DESDE_DIAS: ${IMAP_DESDE_DIAS:-15}
+      # Avisos: em homologação, NOTIFICAR_PARA é obrigatório para os avisos entrarem na fila com destinatário
+      NOTIFICAR_PARA: ${NOTIFICAR_PARA:-}
+      RESPONDER_FORNECEDOR: ${RESPONDER_FORNECEDOR:-0}
+      RESPONDER_FORNECEDOR_PARA: ${RESPONDER_FORNECEDOR_PARA:-}
+      # Ajustes
+      LLM_MODEL: ${LLM_MODEL:-gpt-4o}
+      MAX_HORAS_TENTATIVA: ${MAX_HORAS_TENTATIVA:-24}
+      SEM_RESPOSTA_UTEIS: ${SEM_RESPOSTA_UTEIS:-1}
+      ESTADO_DIR: /dados/estado
+    expose:
+      - "8001"
+    volumes:
+      - agente-dados:/dados
+    restart: unless-stopped
+
+volumes:
+  agente-dados:
