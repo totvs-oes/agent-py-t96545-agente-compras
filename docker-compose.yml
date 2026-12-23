@@ -1,7 +1,7 @@
 services:
   leitor-pdf:
-    build: ${LEITOR_PDF_DIR:-../iben-leitor-pdf}
-    env_file: ${LEITOR_PDF_DIR:-../iben-leitor-pdf}/.env
+    build: ${LEITOR_PDF_DIR:-../svc-py-shared-pdf-extractor}
+    env_file: ${LEITOR_PDF_DIR:-../svc-py-shared-pdf-extractor}/.env
     # Sem "ports": o leitor de PDF não tem autenticação e só o agente fala com ele, pela rede interna
     restart: unless-stopped
 

@@ -149,7 +149,7 @@ Decisões: avisos ao comprador **não são enviados pela API**. Em `quadro` e `e
 
 Testes: `python testes/teste_api.py` (28 offline, com RM/LLM falsos e IMAP simulado; fixture anonimizada em `testes/fixtures/quadro_402.json`) e `$env:TESTE_INTEGRACAO=1` (mais 3 contra a 402; precisa da API de PDF). Também `testes/teste_localizar_cotacao.py` e `testes/teste_caixa_imap.py`. Local: `fastapi dev .\app\main.py --port 8001` (a 8000 é do leitor de PDF).
 
-Docker: `docker compose up --build -d` no repositório do agente sobe `agente` (127.0.0.1:8001, volume `agente-dados` em `/dados`) e `leitor-pdf` (build de `../iben-leitor-pdf`, só na rede interna: **não tem autenticação** e usa o token do LLM do ambiente). Build testado pelo Jamil em 03/12. No `.env` o comentário vai na linha de cima: o Compose lê `VAR=   # comentário` como valor.
+Docker: `docker compose up --build -d` no repositório do agente sobe `agente` (127.0.0.1:8001, volume `agente-dados` em `/dados`) e `leitor-pdf` (build de `../svc-py-shared-pdf-extractor`, só na rede interna: **não tem autenticação** e usa o token do LLM do ambiente). Build testado pelo Jamil em 03/12. No `.env` o comentário vai na linha de cima: o Compose lê `VAR=   # comentário` como valor.
 
 Falta: publicar no "OCI" (provavelmente Oracle Cloud; confirmar) com HTTPS e segredos em cofre; criar o Flow no LYNN. O card "Desenvolvimento da API no OCI" descreve um registro de status por fornecedor em cada cotação (0 aguardando, 1 recebido, 2 em negociação), que **não está implementado** (confirmar com quem criou; "em negociação" não foi achado no RM).
 
